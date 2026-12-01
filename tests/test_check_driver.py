@@ -317,6 +317,36 @@ def test_detect_falls_back_to_python_version_then_defaults(tmp_path):
     assert d["pythons"] == ["3.12"] and d["python_from"] == ".python-version"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "3.13\n", "# pinned\n3.12.4\n", "3.13.0rc1\n", "cpython-3.13\n", "python3.13\n", "3.14.0t\n", "3.14t\n",
+        "3.13\n3.14\n", "\ufeff3.13\n", "system\n3.13\n", "pypy@3.10\n", "", "3.13  # comment\n",
+    ],
+)
+def test_detect_reads_python_version_as_wheelgap_does(tmp_path, text):
+    # The workflow leaves -p out only when this matches what wheelgap diff itself checks.
+    from wheelgap.cli import read_python_version
+
+    (tmp_path / ".python-version").write_text(text, encoding="utf-8")
+    assert json.loads(driver.detect(str(tmp_path)))["python_version"] == read_python_version(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ('[tool.wheelgap]\npython = ["3.12"]\n', True),
+        ("[tool.wheelgap]\ntargets = []\n", False),
+        ("[project]\nname = 'x'\n", False),
+        ("", False),
+        ("not toml [", None),
+    ],
+)
+def test_config_python_says_whether_tool_wheelgap_sets_python(config, expected):
+    assert driver._config_python(json.dumps(config)) is expected
+    assert driver._config_python(None) is None
+
+
 def options(**kw):
     return json.dumps({"pythons": ["3.13"], "platforms": ["linux-x86_64", "linux-aarch64", "musl-aarch64"]} | kw)
 

@@ -672,19 +672,28 @@ test("the workflow follows the CLI's smaller covered target selection", () => {
   assert.equal(args, cliCommand(r, pythons, platforms).slice("uvx wheelgap ".length));
 });
 
-test("from wheelgap 0.16.0, the workflow leaves -p out when the root .python-version picked the Python", () => {
-  const detected = { pythons: ["3.14"], python_from: ".python-version" };
+test("from wheelgap 0.16.0, the workflow leaves -p out when wheelgap reads exactly the selected Python", () => {
+  const r = { ...result, config_python: false };
+  const detected = { pythons: ["3.14"], python_from: ".python-version", python_version: ["3.14"] };
   const platforms = ["linux-x86_64", "win-arm64"];
-  const yaml = workflowYaml(result, ["3.14"], platforms, "0.16.0", detected);
+  const yaml = workflowYaml(r, ["3.14"], platforms, "0.16.0", detected);
   assert.match(yaml, /^          args: "uv\.lock -t linux-x86_64,win-arm64"  # the Python comes from \.python-version$/m);
+  assert.match(workflowYaml(r, ["3.14"], platforms, "1.0.0", detected), /args: "uv\.lock -t /);
   // Not before 0.16.0, whose gate would check the runner's Python instead.
-  assert.match(workflowYaml(result, ["3.14"], platforms, "0.15.0", detected), /args: "uv\.lock -p 3\.14 -t /);
-  // Not when the visitor picked other Pythons, nor when the Python didn't come from .python-version.
-  assert.match(workflowYaml(result, ["3.14", "3.15"], platforms, "0.16.0", detected), /args: "uv\.lock -p 3\.14,3\.15 -t /);
-  assert.match(workflowYaml(result, ["3.14"], platforms, "0.16.0", { ...detected, python_from: "ci" }), /-p 3\.14 /);
-  assert.match(workflowYaml(result, ["3.14"], platforms, "1.0.0", null), /-p 3\.14 /);
+  assert.match(workflowYaml(r, ["3.14"], platforms, "0.15.0", detected), /args: "uv\.lock -p 3\.14 -t /);
+  // Not when the visitor picked other Pythons.
+  assert.match(workflowYaml(r, ["3.14", "3.15"], platforms, "0.16.0", detected), /args: "uv\.lock -p 3\.14,3\.15 -t /);
+  // Not when wheelgap reads something else from the file: nothing (3.14.0rc1), more (two lines), or 3.14t (3.14.0t).
+  for (const python_version of [[], ["3.14", "3.15"], ["3.14t"]]) {
+    assert.match(workflowYaml(r, ["3.14"], platforms, "0.16.0", { ...detected, python_version }), /-p 3\.14 /);
+  }
+  assert.match(workflowYaml(r, ["3.14"], platforms, "0.16.0", null), /-p 3\.14 /);
+  // Not when [tool.wheelgap] python (read first) is set, or that file isn't known.
+  for (const config_python of [true, null, undefined]) {
+    assert.match(workflowYaml({ ...r, config_python }, ["3.14"], platforms, "0.16.0", detected), /-p 3\.14 /);
+  }
   // Not for a lockfile in a subfolder: wheelgap reads .python-version beside the lockfile, not at the root.
-  assert.match(workflowYaml({ ...result, lockfile: "app/uv.lock" }, ["3.14"], platforms, "0.16.0", detected), /-p 3\.14 /);
+  assert.match(workflowYaml({ ...r, lockfile: "app/uv.lock" }, ["3.14"], platforms, "0.16.0", detected), /-p 3\.14 /);
 });
 
 test("no workflow is offered when the CLI has no covered target", () => {

@@ -548,6 +548,26 @@ def _python_version_file(root: Path) -> str | None:
     return None
 
 
+# wheelgap's own reading of .python-version (cli.read_python_version, wheelgap 0.15.0): each line without its comment
+# must be exactly 3.N, 3.N.M or either with a trailing t; anything else is skipped. tests/test_check_driver.py checks
+# this against wheelgap's function. The workflow leaves -p out only when this reading is the one Python selected.
+_WHEELGAP_PYTHON_VERSION_LINE = re.compile(r"3\.(\d+)(?:\.\d+)?(t?)", re.ASCII)
+
+
+def _wheelgap_python_version(root: Path) -> list[str]:
+    """The Pythons wheelgap itself reads from the root .python-version (what diff checks without -p)."""
+    try:
+        text = (root / ".python-version").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return []
+    versions = []
+    for line in text.splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry and (m := _WHEELGAP_PYTHON_VERSION_LINE.fullmatch(entry)):
+            versions.append(f"3.{m.group(1)}{m.group(2)}")
+    return versions
+
+
 def detect(root: str) -> str:
     """wheelgap --suggest-targets on the fetched files, plus the defaults the page starts from when it finds none."""
     found = suggest_targets.suggest(Path(root))
@@ -563,6 +583,7 @@ def detect(root: str) -> str:
         {
             "pythons": pythons,
             "python_from": python_from,
+            "python_version": _wheelgap_python_version(Path(root)),
             "platforms": platforms or list(DEFAULT_PLATFORMS),
             "platforms_from": "ci" if platforms else "default",
             "glibc": config.get("glibc"),
@@ -766,19 +787,29 @@ def _fill_lookups(
             pkg.files = None  # as fill_all(): never judged on the files a pixi.lock happened to record
 
 
-def _config_index_url(workflow_config_json: str | None) -> bool | None:
-    """Whether diff would refuse the sibling [tool.wheelgap] index-url; None when that file isn't known."""
+def _workflow_table(workflow_config_json: str | None) -> dict | None:
+    """The sibling pyproject.toml's [tool.wheelgap] table ({} when there's none); None when that file isn't known."""
     try:
         text = json.loads(workflow_config_json) if workflow_config_json is not None else None
         if not isinstance(text, str):
             return None
         tool = tomllib.loads(text.removeprefix("\ufeff")).get("tool", {})
         table = tool.get("wheelgap", {}) if isinstance(tool, dict) else None
-        if isinstance(table, dict):
-            return table.get("index-url") is not None  # diff refuses even an empty value
+        return table if isinstance(table, dict) else None
     except ValueError:
-        pass
-    return None
+        return None
+
+
+def _config_index_url(workflow_config_json: str | None) -> bool | None:
+    """Whether diff would refuse the sibling [tool.wheelgap] index-url; None when that file isn't known."""
+    table = _workflow_table(workflow_config_json)
+    return None if table is None else table.get("index-url") is not None  # diff refuses even an empty value
+
+
+def _config_python(workflow_config_json: str | None) -> bool | None:
+    """Whether the sibling [tool.wheelgap] sets python, which diff reads before .python-version; None if unknown."""
+    table = _workflow_table(workflow_config_json)
+    return None if table is None else "python" in table
 
 
 def check(
@@ -965,6 +996,7 @@ def check(
             "configs_unread": unread["unread"],
             "configs_unknown": unread["unknown"],
             "config_index_url": _config_index_url(workflow_config_json),
+            "config_python": _config_python(workflow_config_json),
             "extra_indexes": extra_hosts,
             "reader": source.kind,
             "looked_up": looked_up,

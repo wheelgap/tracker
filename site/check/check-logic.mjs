@@ -552,14 +552,16 @@ export function cliCommand(result, pythons, platforms) {
 }
 
 // From wheelgap 0.16.0, the compare-to gate without -p checks each side on its own .python-version (wheelgap#870), so
-// a pull request that only bumps it is caught. The workflow leaves -p out only when that file picked the Python here:
-// the root .python-version, beside a root lockfile (wheelgap reads it beside the lockfile), and the selection is just
-// its Python. Anything else keeps -p, which the gate then needs.
+// a pull request that only bumps it is caught. The workflow leaves -p out only when that's sure to check what the page
+// selected: the lockfile is at the root (wheelgap reads .python-version beside it), its pyproject.toml sets no
+// [tool.wheelgap] python (read first), and wheelgap's own reading of the file (`python_version`) is exactly the one
+// Python selected. Anything else keeps -p, which the gate then needs.
 export function gateReadsPythonVersion(result, pythons, detected, version) {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version || "");
   const atLeast016 = !!m && (Number(m[1]) > 0 || Number(m[2]) >= 16);
-  return atLeast016 && detected?.python_from === ".python-version" && !result.lockfile.includes("/")
-    && pythons.length === 1 && pythons[0] === detected.pythons?.[0];
+  const read = detected?.python_version;
+  return atLeast016 && !result.lockfile.includes("/") && result.config_python === false
+    && Array.isArray(read) && read.length === 1 && pythons.length === 1 && pythons[0] === read[0];
 }
 
 // The Action splits arguments without interpreting shell quotes, so only offer literal paths.
