@@ -672,6 +672,21 @@ test("the workflow follows the CLI's smaller covered target selection", () => {
   assert.equal(args, cliCommand(r, pythons, platforms).slice("uvx wheelgap ".length));
 });
 
+test("from wheelgap 0.16.0, the workflow leaves -p out when the root .python-version picked the Python", () => {
+  const detected = { pythons: ["3.14"], python_from: ".python-version" };
+  const platforms = ["linux-x86_64", "win-arm64"];
+  const yaml = workflowYaml(result, ["3.14"], platforms, "0.16.0", detected);
+  assert.match(yaml, /^          args: "uv\.lock -t linux-x86_64,win-arm64"  # the Python comes from \.python-version$/m);
+  // Not before 0.16.0, whose gate would check the runner's Python instead.
+  assert.match(workflowYaml(result, ["3.14"], platforms, "0.15.0", detected), /args: "uv\.lock -p 3\.14 -t /);
+  // Not when the visitor picked other Pythons, nor when the Python didn't come from .python-version.
+  assert.match(workflowYaml(result, ["3.14", "3.15"], platforms, "0.16.0", detected), /args: "uv\.lock -p 3\.14,3\.15 -t /);
+  assert.match(workflowYaml(result, ["3.14"], platforms, "0.16.0", { ...detected, python_from: "ci" }), /-p 3\.14 /);
+  assert.match(workflowYaml(result, ["3.14"], platforms, "1.0.0", null), /-p 3\.14 /);
+  // Not for a lockfile in a subfolder: wheelgap reads .python-version beside the lockfile, not at the root.
+  assert.match(workflowYaml({ ...result, lockfile: "app/uv.lock" }, ["3.14"], platforms, "0.16.0", detected), /-p 3\.14 /);
+});
+
 test("no workflow is offered when the CLI has no covered target", () => {
   const target = { label: "3.14 win-arm64", python: "3.14", platform: "win-arm64" };
   for (const extra of [

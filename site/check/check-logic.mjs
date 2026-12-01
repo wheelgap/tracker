@@ -551,12 +551,26 @@ export function cliCommand(result, pythons, platforms) {
   return `uvx wheelgap ${lock} -p ${sortPythons(selected.pythons).join(",")} -t ${selected.platforms.join(",")}`;
 }
 
+// From wheelgap 0.16.0, the compare-to gate without -p checks each side on its own .python-version (wheelgap#870), so
+// a pull request that only bumps it is caught. The workflow leaves -p out only when that file picked the Python here:
+// the root .python-version, beside a root lockfile (wheelgap reads it beside the lockfile), and the selection is just
+// its Python. Anything else keeps -p, which the gate then needs.
+export function gateReadsPythonVersion(result, pythons, detected, version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version || "");
+  const atLeast016 = !!m && (Number(m[1]) > 0 || Number(m[2]) >= 16);
+  return atLeast016 && detected?.python_from === ".python-version" && !result.lockfile.includes("/")
+    && pythons.length === 1 && pythons[0] === detected.pythons?.[0];
+}
+
 // The Action splits arguments without interpreting shell quotes, so only offer literal paths.
-export function workflowYaml(result, pythons, platforms, version) {
+export function workflowYaml(result, pythons, platforms, version, detected = null) {
   if (!version || !/^[A-Za-z0-9._\/-]+$/.test(result.lockfile)) return null;
   const command = cliCommand(result, pythons, platforms);
   if (!command) return null;
-  const quoted = JSON.stringify(command.slice("uvx wheelgap ".length));
+  const selected = cliTargets(result, pythons, platforms);
+  const fromFile = gateReadsPythonVersion(result, selected.pythons, detected, version);
+  const args = fromFile ? `${result.lockfile} -t ${selected.platforms.join(",")}` : command.slice("uvx wheelgap ".length);
+  const quoted = JSON.stringify(args) + (fromFile ? "  # the Python comes from .python-version" : "");
   return `name: wheelgap
 on: pull_request
 permissions:

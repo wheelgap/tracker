@@ -708,7 +708,7 @@ function renderNext() {
   $("badge-md").textContent = badgeMarkdown(state.repo, r.lockfile, autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null);
   // compare-to can't read includes or use a configured index; an unread config isn't safe to offer either.
   const workflow = notCheckedCount(r) || r.includes || r.config_index_url !== false
-    ? null : workflowYaml(r, state.pythons, state.platforms, wheelgapVersion);
+    ? null : workflowYaml(r, state.pythons, state.platforms, wheelgapVersion, state.detected);
   $("workflow").hidden = workflow === null;
   $("workflow-yaml").textContent = workflow ?? "";
   const caveats = [
