@@ -600,6 +600,27 @@ class DrawingTests(unittest.TestCase):
                 for line in card["lines"]:
                     self.assertIn(line, text)
 
+    def test_every_most_wanted_package_card_fits(self):
+        from scripts import build_python315_page
+
+        python315 = ROOT / "data" / "python-3.15-projects.json"
+        coverage = ROOT / "data" / "coverage.json"  # as the workflow draws them: blockers by download rank
+        found = {k: v for k, v in share_cards.cards(*DATA, python315, coverage).items()
+                 if k.startswith("python-3.15/most-wanted/")}
+        self.assertEqual(len(found), 22)  # one per ranked package
+        canvas = share_cards.Canvas(FONTS)
+        for page, card in found.items():
+            with self.subTest(page=page):
+                self.assertEqual(len(card["lines"]), 2)
+                for line in card["lines"]:  # each on one line, at the largest size
+                    self.assertEqual(share_cards.wrap(canvas, line, "regular", 32, 1120), [line])
+                drawn = self.assert_fits(card)
+                text = " ".join(" ".join(drawn).split())
+                self.assertIn(card["address"], drawn)
+                self.assertIn(card["headline"], text)
+                for line in card["lines"]:
+                    self.assertIn(line, text)
+
     def test_the_longest_name_and_a_long_blocker_list_fit(self):
         from scripts import build_python315_page
 

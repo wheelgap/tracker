@@ -475,7 +475,11 @@ def test_build_writes_every_project_page_with_its_tags_and_sitemap_entry(tmp_pat
         assert found["twitter:card"] == "summary_large_image" and "twitter:image" not in found
         assert f'content="{html.escape(page_mod.build_pages.CSP, quote=True)}"' in out
     assert sitemap.count(f"<loc>{page_mod.WANTED_URL}</loc>") == 1
-    assert sitemap.count("<loc>") == 3 + len(sample()["projects"])  # the site, both index pages and each project
+    rows = page_mod.wanted_packages(sample())
+    for row in rows:  # and each ranked package's own page, once
+        assert sitemap.count(f"<loc>{page_mod.WANTED_URL}{row['key']}/</loc>") == 1
+        assert (site / "python-3.15" / "most-wanted" / row["key"] / "index.html").is_file()
+    assert sitemap.count("<loc>") == 3 + len(sample()["projects"]) + len(rows)  # the site, both index pages, each project and each ranked package
 
 
 def test_share_cards_makes_a_card_for_each_project_from_the_same_data(tmp_path):
@@ -915,7 +919,7 @@ def test_the_lists_say_what_each_package_is_waiting_for():
     pins = out.split('id="caption-pins"')[1].split("</table>")[0]
     releases = out.split('id="caption-releases"')[1].split("</table>")[0]
     assert "pyyaml" not in wanted.lower() and "old-meta" not in wanted and "<code>d</code>" not in wanted
-    assert '<a href="../../p/slow-pkg/"><code>slow_pkg</code></a>' in wanted  # its package page exists
+    assert '<a href="slow-pkg/"><code>slow_pkg</code></a>' in wanted  # its own most-wanted page, not its package page
     assert "<code>zeta</code>" in wanted and 'href="../../p/zeta/"' not in wanted  # no page: no link
     row = wanted.split("<code>linux-thing</code>")[1].split("</tr>")[0]
     assert "on Linux x86_64 only" in row
@@ -966,7 +970,7 @@ def test_most_wanted_page_card_and_sitemap_share_the_winner(tmp_path, monkeypatc
     assert '<a href="../p/onnxruntime/"><code>onnxruntime</code></a>' in main.read_text(encoding="utf-8")
     assert card["image"] not in text
     assert 'href="../p/onnx/user-a/"' in text and 'href="../p/onnx/user-b/"' in text
-    assert '<a href="../../p/onnxruntime/"><code>onnxruntime</code></a>' in text
+    assert '<a href="onnxruntime/"><code>onnxruntime</code></a>' in text
     assert "75 (1 of 2 projects)" in text
     assert "upstream: owner/repo#1" in text and "From 3.1.2" in text
     (dest / "og.png").write_bytes(b"installed")
@@ -974,6 +978,91 @@ def test_most_wanted_page_card_and_sitemap_share_the_winner(tmp_path, monkeypatc
     text = (dest / "index.html").read_text(encoding="utf-8")
     assert card["image"] in text and html.escape(card["alt"], quote=True) in text
     assert (site / "sitemap.xml").read_text(encoding="utf-8").count(f"<loc>{page_mod.URL}most-wanted/</loc>") == 1
+
+
+def test_wanted_package_card_names_the_blocked_projects_and_the_upstream_issue():
+    data = wanted_sample()
+    page_mod.UPSTREAM = {"slow_pkg": upstream_entry()}
+    try:
+        slow = page_mod.wanted_packages(data)[0]
+        card = page_mod.wanted_package_card(data, slow)
+        assert card["page"] == "python-3.15/most-wanted/slow-pkg"
+        assert card["headline"] == "slow_pkg is blocking 2 popular projects on Python 3.15"
+        assert card["emphasis"] == "slow_pkg"
+        assert card["lines"] == ["Including a and b", "Upstream: owner/repo#1"]
+        zeta = page_mod.wanted_packages(data)[1]
+        assert page_mod.wanted_package_card(data, zeta)["lines"] == ["Including a and e", "100 combined GitHub stars"]
+        assert page_mod.wanted_package_post_text(data, slow) == (
+            "slow_pkg is blocking 2 popular projects on Python 3.15: including a and b (upstream: owner/repo#1)."
+        )
+    finally:
+        page_mod.UPSTREAM = {}
+
+
+def test_wanted_package_cards_name_three_projects_at_most_and_fit_the_card():
+    page_mod.load_upstream(ROOT / "data" / "python-3.15-upstream.json")
+    try:
+        data = page_mod.load(DATA)
+        rows = page_mod.wanted_packages(data)
+        assert len(rows) == 22
+        card = page_mod.wanted_package_card(data, rows[0])
+        assert card["headline"] == "onnxruntime is blocking 6 popular projects on Python 3.15"
+        assert card["lines"] == ["Including MoneyPrinterTurbo, odysseus, mempalace and 3 more",
+                                  "Upstream: microsoft/onnxruntime#33271"]
+        for row in rows:
+            card = page_mod.wanted_package_card(data, row)
+            assert len(card["lines"]) <= 2
+            for line in card["lines"]:
+                assert page_mod.card_text.fits(line, "regular", page_mod.LINE_SIZE, page_mod.CARD_ROOM)
+            assert len(page_mod.card_text.wrap(card["headline"], "bold", 48, page_mod.CARD_ROOM)) <= 3
+    finally:
+        page_mod.UPSTREAM = {}
+
+
+def test_share_cards_makes_a_card_for_each_most_wanted_package():
+    data = page_mod.load(DATA)
+    page_mod.load_upstream(ROOT / "data" / "python-3.15-upstream.json")
+    try:
+        found = share_cards.cards(*FIXED, DATA)
+        packages = {k: v for k, v in found.items() if k.startswith("python-3.15/most-wanted/")}
+        assert len(packages) == len(page_mod.wanted_packages(data)) == 22
+        assert found["python-3.15/most-wanted/onnxruntime"] == page_mod.wanted_package_card(
+            data, page_mod.wanted_packages(data)[0]
+        )
+        assert found["python-3.15/most-wanted"] == page_mod.most_wanted_card(data)
+    finally:
+        page_mod.UPSTREAM = {}
+
+
+def test_wanted_package_page_links_back_and_names_its_card(tmp_path, monkeypatch):
+    monkeypatch.setattr(page_mod, "UPSTREAM", {})
+    path = tmp_path / "projects.json"
+    data = sample()
+    data["projects"][1]["downloads_last_month"] = 75
+    path.write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "python-3.15-upstream.json").write_text(
+        json.dumps({"schema": 1, "generated": "2026-12-07", "packages": {"onnxruntime": upstream_entry()}, "none_found": []}),
+        encoding="utf-8",
+    )
+    site = tmp_path / "site"
+    page_mod.build(path, site)
+    folder = site / "python-3.15" / "most-wanted" / "onnxruntime"
+    card = page_mod.wanted_package_card(data, page_mod.wanted_packages(data)[0])
+    text = (folder / "index.html").read_text(encoding="utf-8")
+    assert card["headline"] == "onnxruntime is blocking 2 popular projects on Python 3.15"
+    assert card["headline"] in text
+    assert card["lines"] == ["Including user-a and user-b", "Upstream: owner/repo#1"]
+    assert f'<link rel="canonical" href="{page_mod.WANTED_URL}onnxruntime/">' in text
+    assert 'href="../../p/onnx/user-a/"' in text and 'href="../../p/onnx/user-b/"' in text
+    assert "upstream: owner/repo#1" in text
+    assert "1,500 combined GitHub stars" in text and "75 (1 of 2 projects)" in text
+    assert "onnxruntime%20is%20blocking%202%20popular%20projects" in text  # the share links post the card's words
+    assert card["image"] not in text
+    assert (site / "sitemap.xml").read_text(encoding="utf-8").count(f"<loc>{page_mod.WANTED_URL}onnxruntime/</loc>") == 1
+    (folder / "og.png").write_bytes(b"installed")
+    page_mod.build(path, site)
+    text = (folder / "index.html").read_text(encoding="utf-8")
+    assert card["image"] in text and html.escape(card["alt"], quote=True) in text
 
 
 def test_with_no_missing_wheel_the_page_and_card_say_so():

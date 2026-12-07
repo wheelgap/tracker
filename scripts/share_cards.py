@@ -1,7 +1,8 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
-pages, for each project's page under python-3.15/p/, for the top-100 readiness grid (python-3.15/top-100), and for
-the top 500 package pages (p/NAME/), from the same data and the same functions as the pages (each page module's card(),
-and build_python315_page.project_card()), so a card's numbers are the page's.
+pages, for each project's page under python-3.15/p/ and each most-wanted package's page under python-3.15/most-wanted/,
+for the top-100 readiness grid (python-3.15/top-100), and for the top 500 package pages (p/NAME/), from the same data
+and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
+numbers are the page's.
 
     # The publish workflow's cards job: draw each card. Needs Pillow and the DejaVu fonts (the runner's
     # fonts-dejavu-core, or --fonts DIR with DejaVuSans.ttf, DejaVuSans-Bold.ttf, DejaVuSansMono.ttf and
@@ -89,8 +90,12 @@ def cards(
             out["python-3.15"] = str(error)  # No project or ranking pages can be built without this data.
             data = {"projects": []}
         else:
+            build_python315_page.load_upstream(python315.with_name("python-3.15-upstream.json"))
             makers["python-3.15"] = lambda: build_python315_page.card(data)
             makers["python-3.15/most-wanted"] = lambda: build_python315_page.most_wanted_card(data)
+            for row in build_python315_page.wanted_packages(data):  # one card per ranked package (#352)
+                page = f"python-3.15/most-wanted/{row['key']}"
+                makers[page] = lambda row=row: build_python315_page.wanted_package_card(data, row)
         ranks = build_python315_page.load_ranks(coverage) if data["projects"] else {}
         for project in data["projects"]:  # each project's page, python-3.15/p/OWNER/NAME, but those with no card
             if project["repo"] in build_python315_page.NO_CARD:

@@ -287,8 +287,9 @@ jobs:
 
   cards:
     # Extra: the link preview images (og:image) of the Windows on ARM, free-threaded, Platform history and Python 3.15
-    # pages, of each project's page under python-3.15/p/, of the top-100 readiness grid (python-3.15/top-100), and of
-    # the top 500 package pages (p/NAME/, about 620 PNGs in all, under a minute), drawn by
+    # pages, of each project's page under python-3.15/p/ and each most-wanted package's page under
+    # python-3.15/most-wanted/, of the top-100 readiness grid (python-3.15/top-100), and of
+    # the top 500 package pages (p/NAME/, about 640 PNGs in all, under a minute), drawn by
     # scripts/share_cards.py from the same data and functions as the pages. Drawing runs third-party code (Pillow),
     # so it's a job of its own with a read-only token, like the scan, and publish copies a card in only after checking
     # it (a 1280x640 PNG, drawn from the numbers publish itself computes). Whatever happens here the site publishes;
