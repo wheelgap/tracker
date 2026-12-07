@@ -122,6 +122,8 @@ def page(scan: dict, preview: dict | None = None) -> str:
         f"<p>{pure} of the {ready} are pure Python: their one py3 wheel installs on every platform, so that count "
         f"flatters it. Of the {len(compiled)} with compiled code, {compiled_ready} ship a Python {e(python)} wheel "
         "on every platform.</p>"
+        if pure
+        else ""
     )
     waiting = [entry for entry in found if not entry["ready"]]
     platforms = [

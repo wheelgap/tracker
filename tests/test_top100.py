@@ -81,7 +81,9 @@ class CountTests(unittest.TestCase):
         # Wheels everywhere on 3.14, one platform missing on 3.15: the square is orange.
         data = scan([package(1, "pkg-001", missing_315={"win-arm64"})])
         _, _, found, _ = build_top100.entries(data)
-        self.assertEqual(found, [{"name": "pkg-001", "ready": False, "missing": ["Windows ARM64"]}])
+        self.assertEqual(
+            found, [{"name": "pkg-001", "ready": False, "missing": ["Windows ARM64"], "pure": False, "unknown": False}]
+        )
 
     def test_an_abi3_wheel_counts_and_pyodide_does_not(self):
         # The scan records an abi3 or py3 wheel as a plain "wheel": a package with one on every native platform is
@@ -109,7 +111,10 @@ class CardTests(unittest.TestCase):
     def test_share_cards_draws_the_grid_only_with_coverage(self):
         found = share_cards.cards(*DATA, ROOT / "data" / "python-3.15-projects.json", ROOT / "data" / "coverage.json")
         self.assertIsInstance(found["python-3.15/top-100"], dict)
-        self.assertEqual(found["python-3.15/top-100"]["headline"], "97 of the top 100 PyPI packages ship Python 3.15 wheels")
+        # The nightly scan moves the number, so this checks the card against the data, not a fixed count.
+        live = build_top100.card(build_top100.load(ROOT / "data" / "coverage.json"))
+        self.assertEqual(found["python-3.15/top-100"], live)
+        self.assertRegex(live["headline"], r"^\d+ of the top 100 PyPI packages ship Python 3\.\d+ wheels$")
         without = share_cards.cards(*DATA)
         self.assertNotIn("python-3.15/top-100", without)
 
@@ -130,6 +135,28 @@ class PageTests(unittest.TestCase):
         text = build_top100.page(top100_scan())
         self.assertIn('og:image" content="https://wheelgap.github.io/tracker/og.png"', text)
         self.assertNotIn("top-100.png", text)
+
+    def test_a_failed_lookup_is_unknown_not_missing_everywhere(self):
+        packages = [package(i, f"pkg-{i:03d}") for i in range(1, 100)]
+        failed = package(100, "pkg-100")
+        failed["error"] = "lookup failed"
+        failed["results"] = ["unknown"] * len(failed["results"])
+        data = scan(packages + [failed])
+        _, _, found, _ = build_top100.entries(data)
+        self.assertEqual((found[-1]["ready"], found[-1]["unknown"], found[-1]["missing"]), (False, True, []))
+        text = build_top100.page(data)
+        self.assertIn("99 of the top 100 PyPI packages", text)
+        self.assertIn("Couldn&#x27;t be looked up in this scan", text)
+        self.assertNotIn("and 5 more", text)  # not "missing" on every platform
+
+    def test_page_says_how_many_are_pure_python(self):
+        packages = [package(i, f"pkg-{i:03d}") for i in range(1, 101)]
+        for p in packages[:80]:
+            p["pure"] = True
+        packages[-1]["results"][-2] = "source"  # a compiled one missing 3.15 win-arm64
+        text = build_top100.page(scan(packages))
+        self.assertIn("80 of the 99 are pure Python", text)
+        self.assertIn("Of the 20 with compiled code, 19 ship a Python 3.15 wheel on every platform.", text)
 
     def test_page_with_nothing_waiting_says_so(self):
         data = scan([package(i, f"pkg-{i:03d}") for i in range(1, 101)])
@@ -208,10 +235,6 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual((image.size, image.mode), ((1280, 640), "RGB"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class WorkflowTests(unittest.TestCase):
     """The grid is drawn in the read-only cards job (Pillow) and published by the publish job's stdlib step, after
     the share cards are installed, so the page names the grid only if it was drawn from this data."""
@@ -231,3 +254,6 @@ class WorkflowTests(unittest.TestCase):
     def test_check_workflow_draws_the_grid_with_the_same_pillow(self):
         self.assertIn("pytest@8.4.2 tests/test_share_cards.py tests/test_top100.py", self.check)
 
+
+if __name__ == "__main__":
+    unittest.main()
