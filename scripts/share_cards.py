@@ -1,6 +1,7 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
-pages, and for each project's page under python-3.15/p/, from the same data and the same functions as the pages (each
-page module's card(), and build_python315_page.project_card()), so a card's numbers are the page's.
+pages, for each project's page under python-3.15/p/, and for the top-100 readiness grid (python-3.15/top-100), from
+the same data and the same functions as the pages (each page module's card(), and build_python315_page.project_card()),
+so a card's numbers are the page's.
 
     # The publish workflow's cards job: draw each card. Needs Pillow and the DejaVu fonts (the runner's
     # fonts-dejavu-core, or --fonts DIR with DejaVuSans.ttf, DejaVuSans-Bold.ttf, DejaVuSansMono.ttf and
@@ -31,11 +32,12 @@ import zlib
 from pathlib import Path
 
 if __package__:  # imported as scripts.share_cards (the tests)
-    from . import build_free_threaded, build_platform_history, build_python315_page, build_windows_arm
+    from . import build_free_threaded, build_platform_history, build_python315_page, build_top100, build_windows_arm
 else:
     import build_free_threaded
     import build_platform_history
     import build_python315_page
+    import build_top100
     import build_windows_arm
 
 WIDTH, HEIGHT = 1280, 640
@@ -90,6 +92,8 @@ def cards(
                 continue
             page = build_python315_page.project_url(project).removeprefix(build_python315_page.BASE).strip("/")
             makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
+    if coverage is not None:  # the top-100 readiness grid (build_top100.py), drawn from the same scan
+        makers[build_top100.PAGE] = lambda: build_top100.card(build_top100.load(coverage))
     out: dict[str, dict | str] = {}
     for page, make in makers.items():
         try:
@@ -388,11 +392,36 @@ def _chart_card(canvas: Canvas, card: dict) -> None:
         canvas.text(end_x + 38 + canvas.width(name, "bold", 26), label_y, line["end"], "bold", 26, colour, anchor="lm")
 
 
+def _grid_card(canvas: Canvas, card: dict) -> None:
+    """The top-100 readiness grid (build_top100.py): the headline and the date, then ten rows of ten labelled
+    squares, green for a package with a wheel on every native platform, orange otherwise. A long name is clipped
+    with an ellipsis to its column, so every label stays inside the margins."""
+    grid = card["grid"]
+    width = WIDTH - 2 * MARGIN
+    size, lines = fit(canvas, card["headline"], "bold", (40, 36, 32, 28), width, 2)
+    y = 100
+    for line in lines:
+        canvas.text(MARGIN, y, line, "bold", size, COLOURS["text"])
+        y += round(size * 1.16)
+    y += 10
+    canvas.text(MARGIN, y, f"Checked {grid['date']} · top {len(grid['entries'])} by downloads", "regular", 24, COLOURS["muted"])
+    top, bottom = y + 46, HEIGHT - BAR - 60  # below the date, clear of the address
+    pitch_x, pitch_y = width / 10, (bottom - top) / 10
+    square = min(28, pitch_y - 12)
+    for i, entry in enumerate(grid["entries"]):
+        x = MARGIN + (i % 10) * pitch_x
+        cy = top + (i // 10) * pitch_y
+        colour = COLOURS["linux_aarch64"] if entry["ready"] else COLOURS["freethreaded"]
+        canvas.rect((x, cy, x + square, cy + square), colour)
+        label = clip(canvas, entry["name"], "regular", 13, pitch_x - square - 10)
+        canvas.text(x + square + 8, cy + square / 2, label, "regular", 13, COLOURS["text"], anchor="lm")
+
+
 def draw(card: dict, fonts: dict[str, Path]):
     """The card as a 1280x640 Pillow image, and the texts drawn on it."""
     canvas = Canvas(fonts)
     _frame(canvas, card)
-    (_chart_card if card["chart"] else _text_card)(canvas, card)
+    (_grid_card if card.get("grid") else _chart_card if card["chart"] else _text_card)(canvas, card)
     return canvas.finish(), canvas.drawn
 
 

@@ -1,0 +1,233 @@
+"""The top-100 readiness grid (scripts/build_top100.py, issue #341): the count, the colour rule (abi3 counts,
+Pyodide doesn't), the label fitting for long names, and the page the publish step writes."""
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts import build_top100, share_cards
+
+ROOT = Path(__file__).resolve().parent.parent
+PLATFORMS = [
+    "linux-x86_64", "linux-aarch64", "musl-x86_64", "musl-aarch64", "macos-arm64", "macos-x86_64",
+    "win-amd64", "win-arm64", "pyodide",
+]
+DATA = [ROOT / "data" / name for name in (
+    "upstream-fixes.json", "upstream-fixes-freethreaded.json", "builds.json", "upstream-proofs.json", "timeline.json",
+)]  # fmt: skip
+
+
+def targets(pythons=("3.14", "3.15")):
+    return [
+        {"label": f"{py} {pl}", "python": py, "platform": pl} for py in pythons for pl in PLATFORMS
+    ]
+
+
+def package(rank, name, missing_315=(), pyodide="wheel", other="wheel"):
+    """A package with a wheel everywhere on 3.15 except missing_315 (platform keys), and `other` elsewhere."""
+    results = []
+    for target in targets():
+        if target["python"] == "3.15" and target["platform"] in missing_315:
+            results.append("source")
+        elif target["python"] == "3.15" and target["platform"] == "pyodide":
+            results.append(pyodide)
+        else:
+            results.append(other)
+    return {
+        "rank": rank, "name": name, "version": "1.0", "downloads": 1000 - rank, "pure": False, "error": None,
+        "results": results,
+    }
+
+
+def scan(packages, generated="2026-12-07T13:39:32+00:00"):
+    return {
+        "schema": 1, "generated": generated, "wheelgap": "0.19.0", "targets": targets(),
+        "summary": {}, "packages": packages,
+    }
+
+
+def top100_scan():
+    """100 packages by rank: 97 ready, and three each missing one platform (one of them a 25-character name)."""
+    packages = [package(i, f"pkg-{i:03d}") for i in range(1, 98)]
+    packages.append(package(98, "jsonschema-specifications", missing_315={"macos-x86_64"}))
+    packages.append(package(99, "pkg-099", missing_315={"win-arm64"}))
+    packages.append(package(100, "pkg-100", missing_315={"win-arm64"}))
+    return scan(packages)
+
+
+class CountTests(unittest.TestCase):
+    def test_count_and_headline(self):
+        data = top100_scan()
+        python, date, found, total = build_top100.entries(data)
+        self.assertEqual((python, date, total), ("3.15", "2026-12-07", 8))
+        self.assertEqual(len(found), 100)
+        self.assertEqual(sum(1 for e in found if e["ready"]), 97)
+        self.assertEqual(
+            build_top100.headline(python, 97, 100), "97 of the top 100 PyPI packages ship Python 3.15 wheels"
+        )
+        self.assertEqual([e["name"] for e in found[:3]], ["pkg-001", "pkg-002", "pkg-003"])
+        waiting = [e for e in found if not e["ready"]]
+        self.assertEqual(
+            [(e["name"], e["missing"]) for e in waiting],
+            [("jsonschema-specifications", ["macOS Intel"]), ("pkg-099", ["Windows ARM64"]),
+             ("pkg-100", ["Windows ARM64"])],
+        )
+
+    def test_newest_python_decides(self):
+        # Wheels everywhere on 3.14, one platform missing on 3.15: the square is orange.
+        data = scan([package(1, "pkg-001", missing_315={"win-arm64"})])
+        _, _, found, _ = build_top100.entries(data)
+        self.assertEqual(found, [{"name": "pkg-001", "ready": False, "missing": ["Windows ARM64"]}])
+
+    def test_an_abi3_wheel_counts_and_pyodide_does_not(self):
+        # The scan records an abi3 or py3 wheel as a plain "wheel": a package with one on every native platform is
+        # ready, even with no wheel on Pyodide.
+        data = scan([package(1, "pkg-001", pyodide="missing")])
+        _, _, found, _ = build_top100.entries(data)
+        self.assertEqual(found[0]["ready"], True)
+        # A bundled result on a native platform counts too, as the badge's rule says; source or unknown doesn't.
+        for result in ("bundled", "source", "unknown"):
+            pkg = package(1, "pkg-001")
+            index = next(i for i, t in enumerate(targets()) if t["label"] == "3.15 win-arm64")
+            pkg["results"][index] = result
+            _, _, found, _ = build_top100.entries(scan([pkg]))
+            self.assertEqual(found[0]["ready"], result == "bundled", result)
+
+
+class CardTests(unittest.TestCase):
+    def test_card_is_the_grid_page_with_its_own_image(self):
+        made = build_top100.card(top100_scan())
+        self.assertEqual(made["page"], "python-3.15/top-100")
+        self.assertEqual(made["image"], "https://wheelgap.github.io/tracker/python-3.15/top-100.png")
+        self.assertEqual(made["headline"], "97 of the top 100 PyPI packages ship Python 3.15 wheels")
+        self.assertEqual(len(made["grid"]["entries"]), 100)
+
+    def test_share_cards_draws_the_grid_only_with_coverage(self):
+        found = share_cards.cards(*DATA, ROOT / "data" / "python-3.15-projects.json", ROOT / "data" / "coverage.json")
+        self.assertIsInstance(found["python-3.15/top-100"], dict)
+        self.assertEqual(found["python-3.15/top-100"]["headline"], "97 of the top 100 PyPI packages ship Python 3.15 wheels")
+        without = share_cards.cards(*DATA)
+        self.assertNotIn("python-3.15/top-100", without)
+
+
+class PageTests(unittest.TestCase):
+    def test_page_lists_the_waiting_packages_and_what_each_is_missing(self):
+        data = top100_scan()
+        text = build_top100.page(data, build_top100.card(data))
+        self.assertIn("<title>97 of the top 100 PyPI packages ship Python 3.15 wheels</title>", text)
+        self.assertIn('og:image" content="https://wheelgap.github.io/tracker/python-3.15/top-100.png"', text)
+        for name, missing in (("jsonschema-specifications", "macOS Intel"), ("pkg-099", "Windows ARM64")):
+            self.assertIn(f'href="https://wheelgap.github.io/tracker/p/{name}/">{name}</a>', text)
+            self.assertIn(missing, text)
+        self.assertIn("Still waiting", text)
+        self.assertIn("Checked 2026-12-07", text)
+
+    def test_page_without_a_drawn_grid_uses_the_site_image(self):
+        text = build_top100.page(top100_scan())
+        self.assertIn('og:image" content="https://wheelgap.github.io/tracker/og.png"', text)
+        self.assertNotIn("top-100.png", text)
+
+    def test_page_with_nothing_waiting_says_so(self):
+        data = scan([package(i, f"pkg-{i:03d}") for i in range(1, 101)])
+        self.assertIn("None: all 100 of the top 100 ship", build_top100.page(data))
+
+    def test_build_publishes_the_checked_grid_and_the_page(self):
+        if FONTS is None:
+            self.skipTest(SKIP)
+        with tempfile.TemporaryDirectory() as temp:
+            drawn, site = Path(temp) / "cards", Path(temp) / "_site"
+            coverage = Path(temp) / "coverage.json"
+            coverage.write_text(json.dumps(top100_scan()), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                share_cards.write(drawn, build_top100.card(top100_scan()), FONTS)
+            with contextlib.redirect_stdout(io.StringIO()):
+                written = build_top100.build(coverage, site, drawn)
+            self.assertTrue((site / "python-3.15" / "top-100.png").is_file())
+            self.assertEqual(share_cards.png_size((site / "python-3.15" / "top-100.png").read_bytes()), (1280, 640))
+            text = written.read_text(encoding="utf-8")
+            self.assertIn('og:image" content="https://wheelgap.github.io/tracker/python-3.15/top-100.png"', text)
+            self.assertIn('<img src="../top-100.png"', text)
+
+    def test_build_without_drawn_cards_still_writes_the_page(self):
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp) / "_site"
+            coverage = Path(temp) / "coverage.json"
+            coverage.write_text(json.dumps(top100_scan()), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                written = build_top100.build(coverage, site)
+            self.assertTrue(written.is_file())
+            self.assertFalse((site / "python-3.15" / "top-100.png").exists())
+            self.assertIn('og:image" content="https://wheelgap.github.io/tracker/og.png"',
+                          written.read_text(encoding="utf-8"))
+
+
+def _drawing_setup():
+    """(fonts, None) when the drawing tests can run, else (None, why they're skipped): the same gate as
+    tests/test_share_cards.py (check.yml runs them with Pillow and the DejaVu fonts)."""
+    required = os.environ.get("SHARE_CARDS_FONTS")
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        if required:
+            raise
+        return None, "needs Pillow"
+    try:
+        return share_cards.font_paths(Path(required) if required else share_cards.FONT_DIR), None
+    except FileNotFoundError:
+        if required:
+            raise
+        return None, "needs the DejaVu fonts (set SHARE_CARDS_FONTS)"
+
+
+FONTS, SKIP = _drawing_setup()
+
+
+@unittest.skipIf(FONTS is None, SKIP or "")
+class DrawingTests(unittest.TestCase):
+    def test_the_grid_draws_inside_the_card_and_clips_long_names(self):
+        made = build_top100.card(top100_scan())
+        canvas = share_cards.Canvas(FONTS)
+        share_cards._frame(canvas, made)
+        share_cards._grid_card(canvas, made)
+        drawn, boxes = canvas.drawn, canvas.boxes
+        self.assertIn("97 of the top 100 PyPI packages ship Python 3.15 wheels", " ".join(" ".join(drawn).split()))
+        self.assertIn("Checked 2026-12-07 · top 100 by downloads", drawn)
+        address, labels = boxes[2], boxes[3:]
+        width, height = share_cards.WIDTH, share_cards.HEIGHT
+        for text, (left, top, right, bottom) in zip(drawn[3:], labels):
+            self.assertGreaterEqual(left, share_cards.MARGIN - 4, text)
+            self.assertLessEqual(right, width - share_cards.MARGIN + 1, text)  # inside the margins
+            self.assertLess(bottom, address[1], text)  # and above the address
+        clipped = [text for text in drawn if text.endswith("…")]
+        self.assertIn("jsonsche…", clipped)  # the 25-character name is clipped to its column
+        image, _ = share_cards.draw(made, FONTS)
+        self.assertEqual((image.size, image.mode), ((1280, 640), "RGB"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WorkflowTests(unittest.TestCase):
+    """The grid is drawn in the read-only cards job (Pillow) and published by the publish job's stdlib step, after
+    the share cards are installed, so the page names the grid only if it was drawn from this data."""
+
+    def setUp(self):
+        self.scan = (ROOT / ".github/workflows/scan.yml").read_text(encoding="utf-8")
+        self.check = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
+
+    def test_publish_builds_the_top100_page_after_installing_the_cards(self):
+        publish = self.scan.split("\n  publish:\n")[1]
+        step = publish.split("- name: Assemble the site")[1]
+        install = step.index("scripts/share_cards.py install")
+        top100 = step.index("scripts/build_top100.py data/coverage.json _site")
+        self.assertLess(install, top100)
+        self.assertNotIn("PILLOW", publish)  # no third-party code where the deploy token is
+
+    def test_check_workflow_draws_the_grid_with_the_same_pillow(self):
+        self.assertIn("pytest@8.4.2 tests/test_share_cards.py tests/test_top100.py", self.check)
+
