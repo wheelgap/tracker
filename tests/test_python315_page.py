@@ -50,6 +50,187 @@ def sample():
                         {"repo": "old/pins", "stars": 50, "why": "not_wheels_before"}],
     }  # fmt: skip
 
+def test_outcome_helpers_support_free_threaded_python():
+    data = sample()
+    data["python"] = "3.14t"
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    assert [p["repo"] for p in page_mod.blocked(data)] == [
+        "onnx/user-a",
+        "onnx/user-b",
+        "pin/pandas",
+        "win/only",
+        "linux/only",
+    ]
+
+    assert page_mod.numbers(data) == {
+        "projects": 6,
+        "blocked": 5,
+        "everywhere": 3,
+        "bump": 1,
+        "fails": 3,
+    }
+
+def test_free_threaded_snapshot_validation_uses_its_own_result_field():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    assert page_mod.check(data) == []
+
+    del data["projects"][0]["py314t"]
+
+    assert any(
+        "projects[0].py314t" in problem
+        for problem in page_mod.check(data)
+    )
+
+def test_free_threaded_page_renders_its_own_statuses():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data ["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    out = page_mod.page(data)
+
+    blocked = out.split('id="caption-blocked"')[1].split("</table>")[0]
+    row = blocked.split(">win/only<")[1].split("</tr>")[0]
+
+    assert row.count("✓ wheels") == 2
+    assert row.count("✗ fails") == 1
+
+    working = out.split('id="caption-working"')[1].split("</table>")[0]
+
+    assert "big/works" in working
+    assert "pin/pandas" not in working
+
+def test_free_threaded_build_has_separate_url_and_preserves_python315(tmp_path):
+    regular = sample()
+    free_threaded = sample()
+    free_threaded["python"] = "3.14t"
+    free_threaded["baselines"] = ["3.14"]
+
+    for project in free_threaded["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    regular_path = tmp_path / "regular.json"
+    threaded_path = tmp_path / "threaded.json"
+    regular_path.write_text(json.dumps(regular), encoding="utf-8")
+    threaded_path.write_text(json.dumps(free_threaded), encoding="utf-8")
+
+    site = tmp_path / "site"
+    regular_page = page_mod.build(regular_path, site)
+    threaded_page = page_mod.build(threaded_path, site)
+
+    assert regular_page == site / "python-3.15" / "index.html"
+    assert threaded_page == site / "python-3.14t" / "index.html"
+    assert regular_page.is_file()
+    assert threaded_page.is_file()
+
+    threaded_url = f"{page_mod.BASE}python-3.14t/"
+    assert f'<link rel="canonical" href="{threaded_url}">' in threaded_page.read_text(encoding="utf-8")
+    assert page_mod.card(free_threaded)["page"] == "python-3.14t"
+
+    sitemap = (site / "sitemap.xml").read_text(encoding="utf-8")
+    assert sitemap.count(f"<loc>{page_mod.URL}</loc>") == 1
+    assert sitemap.count(f"<loc>{threaded_url}</loc>") == 1
+
+def test_free_threaded_page_uses_correct_version_in_headings():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    out = page_mod.page(data)
+
+    assert "<title>Popular Python projects on Python 3.14t</title>" in out
+    assert "Projects that can&#x27;t install from wheels on Python 3.14t" in out
+    assert "Has a Python 3.14t wheel?" in out
+    assert "Waiting on onnxruntime: no Python 3.14t wheel yet" in out
+
+    assert "<title>Popular Python projects on Python 3.15</title>" not in out
+
+def test_free_threaded_lede_explains_the_314_comparison():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    summary = page_mod.lede(data)
+
+    assert "6 install from prebuilt wheels on regular Python 3.14" in summary
+    assert "free-threaded Python 3.14t" in summary
+    assert "5 cannot install from wheels alone" in summary
+    assert "3 of these projects" in summary
+    assert "1 of the 5 blocked projects" in summary
+
+    assert "3.15" not in summary
+    assert "weeks after" not in summary.lower()
+
+def test_free_threaded_card_compares_against_regular_python():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    preview = page_mod.card(data)
+
+    assert preview["page"] == "python-3.14t"
+    assert preview["eyebrow"] == "Free-threaded Python 3.14t"
+    assert preview["headline"] == (
+        "5 of 6 popular Python projects still can't install from wheels"
+    )
+    assert preview["lines"] == [
+        "Compared with regular Python 3.14",
+        "1 just need newer pins · onnxruntime alone blocks 2",
+    ]
+    assert "weeks after" not in preview["alt"]
+
+def test_free_threaded_project_checker_uses_314t():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    out = page_mod.page(data)
+    checker = out.split('<aside class="check-box"')[1].split("</aside>")[0]
+
+    assert "check/?py=3.14t" in checker
+    assert "uvx wheelgap requirements.txt -p 3.14t" in checker
+    assert "3.15" not in checker
+
+def test_free_threaded_page_labels_and_source_reference():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    data["projects"][1]["blockers"][0]["requires_python"] = "<3.14"
+    data["projects"][3]["with_gap_wheels"] = ["linux-x86_64"]
+
+    out = page_mod.page(data)
+
+    assert "pip won't install it on 3.14t" in out
+    assert "Projects that install from wheels on Python 3.14t" in out
+    assert "uvx wheelgap PACKAGE --deps -p 3.14t --fix" in out
+    assert "data/python-3.14t-projects.json" in out
 
 def test_the_committed_snapshot_passes_its_check_and_has_the_published_numbers():
     data = json.loads(DATA.read_text(encoding="utf-8"))

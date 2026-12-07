@@ -43,14 +43,43 @@ WHY = {
 }
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")  # fmt: skip
-CHECK = build_platform_pages.check_box(ROOT, "py=3.15", "Python 3.15", "uvx wheelgap requirements.txt -p 3.15")
+def _check_box(data: dict) -> str:
+    """Link to the project checker with this page's Python selected."""
+    python = data["python"]
+    return build_platform_pages.check_box(
+        ROOT,
+        f"py={python}",
+        f"Python {python}",
+        f"uvx wheelgap requirements.txt -p {python}",
+    )
 
+OUTCOME_FIELDS = {
+    "3.15": "py315",
+    "3.14t": "py314t",
+}
+
+def _outcome_field(data: dict) -> str:
+    """Return the project result field for the selected Python target"""
+    return OUTCOME_FIELDS[data["python"]]
+
+def _page_slug(data: dict) -> str:
+    """The output directory and share-card identity."""
+    return f"python-{data['python']}"
+
+def _page_url(data: dict) -> str:
+    """The publi URL of this Python compatibility page."""
+    return f"{BASE}{_page_slug(data)}/"
 
 def check(data: object) -> list[str]:
     """What's wrong with the file's shape, or [] if the page can be built from it."""
     problems: list[str] = []
     if not isinstance(data, dict):
         return ["not a JSON object"]
+    python = data.get("python")
+    field = OUTCOME_FIELDS.get(python) if isinstance(python, str) else None
+    if field is None:
+        problems.append("python isn't a supported page target")
+        field = "py315"
     for key in ("generated", "python_released"):
         if not (isinstance(data.get(key), str) and DATE.fullmatch(data[key])):
             problems.append(f"{key} isn't a YYYY-MM-DD date")
@@ -90,7 +119,7 @@ def check(data: object) -> list[str]:
             problems.append(f"{where}.downloads_last_month isn't a count")
         if not (isinstance(p.get("install"), str) and 0 < len(p["install"]) <= 200):
             problems.append(f"{where}.install isn't a short string")
-        py = p.get("py315")
+        py = p.get(field)
         # Per target: true (wheels on 3.15), false (wheels on an earlier Python, not on 3.15) or null (no wheels-only
         # install there on the earlier Pythons either, so not counted on that target).
         if not (
@@ -99,7 +128,7 @@ def check(data: object) -> list[str]:
             and all(v is None or isinstance(v, bool) for v in py.values())
             and any(v is not None for v in py.values())
         ):
-            problems.append(f"{where}.py315 isn't a true, false or null per target, with at least one counted")
+            problems.append(f"{where}.{field} isn't a true, false or a null per target, with at least one counted")
             continue
         gap = p.get("with_gap_wheels")
         if gap is not None and not (isinstance(gap, list) and gap and set(gap) <= {t for t, ok in py.items() if ok is False}):
@@ -200,16 +229,18 @@ def _refused(b: dict) -> bool:
 
 
 def blocked(data: dict) -> list[dict]:
-    return [p for p in data["projects"] if False in p["py315"].values()]
+    field = _outcome_field(data)
+    return [p for p in data["projects"] if False in p[field].values()]
 
 
 def numbers(data: dict) -> dict[str, int]:
     """The page's and the card's counts, worked out once."""
     out = blocked(data)
+    field = _outcome_field(data)
     return {
         "projects": len(data["projects"]),
         "blocked": len(out),
-        "everywhere": sum(all(v is False for v in p["py315"].values()) for p in out),
+        "everywhere": sum(all(v is False for v in p[field].values()) for p in out),
         # Every package in the way has a release with the wheel, and with those allowed it resolved (resolved: the
         # search for every blocker reached a working set; false when a pin conflict stopped it first).
         "bump": sum(p.get("resolved", True) and all(b["fixed_in"] for b in p["blockers"]) for p in out),
@@ -244,6 +275,24 @@ def lede(data: dict) -> str:
     n = numbers(data)
     weeks = _weeks(data["python_released"], data["generated"])
     names = best_known(data)
+    if data["python"] == "3.14t":
+        examples = (
+            f", including {_join(names)}"
+            if names else ""
+        )
+
+        return (
+            f"Of GitHub's most-starred Python projects, "
+            f"{n['projects']:,} install from prebuilt wheels on regular Python 3.14. "
+            f"On free-threaded Python 3.14t, "
+            f"{n['blocked']:,} cannot install from wheels alone{examples}. "
+            f"Without compatible wheels, some dependencies need to be built from source; "
+            f"for {n['fails']:,} of these projects, at least one dependency "
+            f"has no source distribution or excludes 3.14t through Requires-Python. "
+            f"For {n['bump']:,} of the {n['blocked']:,} blocked projects, "
+            f"every blocking package already has a compatible wheel in a newer release, "
+            f"but dependency constraints prevent using it."
+        )
     return (
         f"Of GitHub's most-starred Python projects, {n['projects']:,} install from prebuilt wheels on Python "
         f"{_earlier(data)}. {_words(weeks)} weeks after Python {data['python']} came out, {n['blocked']:,} of them "
@@ -253,23 +302,37 @@ def lede(data: dict) -> str:
         "wheel, and version pins keep it out."
     )
 
-
 def card(data: dict) -> dict:
-    """The page's link preview card (build_platform_pages.share_card()): the lede's numbers."""
+    """The page's link preview card, using the same numbers as the page."""
     n = numbers(data)
     name, many = top_blocker(data)
     names = best_known(data)
+
+    if data["python"] == "3.14t":
+        eyebrow = "Free-threaded Python 3.14t"
+        first_line = "Compared with regular Python 3.14"
+    else:
+        eyebrow = f"Python {data['python']}"
+        first_line = (
+            f"Including {_join(names)}"
+            if names
+            else f"{_weeks(data['python_released'], data['generated'])} "
+                 f"weeks after Python {data['python']} came out"
+        )
+
     lines = [
-        f"Including {_join(names)}" if names else
-        f"{_weeks(data['python_released'], data['generated'])} weeks after Python {data['python']} came out",
+        first_line,
         f"{n['bump']:,} just need newer pins · {name} alone blocks {many:,}",
     ]
-    return build_platform_pages.share_card(
-        URL, f"Python {data['python']}",
-        f"{n['blocked']:,} of {n['projects']:,} popular Python projects still can't install from wheels",
-        lines, "freethreaded", emphasis=f"{n['blocked']:,} of {n['projects']:,}",
-    )  # fmt: skip
 
+    return build_platform_pages.share_card(
+        _page_url(data),
+        eyebrow,
+        f"{n['blocked']:,} of {n['projects']:,} popular Python projects still can't install from wheels",
+        lines,
+        "freethreaded",
+        emphasis=f"{n['blocked']:,} of {n['projects']:,}",
+    )
 
 def _repo(p: dict) -> str:
     e = html.escape
@@ -277,35 +340,33 @@ def _repo(p: dict) -> str:
     return f'<a href="{e(url, quote=True)}">{e(p["repo"])}</a>'
 
 
-def _cell(p: dict, target: str) -> str:
+def _cell(p: dict, target: str, field: str) -> str:
     """The site's status pills (style.css's .status): wheels; a build from source; or, when a package blocking it on
     this target has no source release either, a failed install. A dash where it isn't counted: no wheels-only install
     there on the earlier Pythons either."""
-    if p["py315"][target] is None:
+    if p[field][target] is None:
         return '<td><span class="status s-none" title="Not counted: no wheels-only install here on earlier Pythons">–</span></td>'
-    if p["py315"][target]:
+    if p[field][target]:
         return '<td><span class="status s-wheel">✓ wheels</span></td>'
     if any(_refused(b) and target in b["targets"] for b in p["blockers"]):
         return '<td><span class="status s-missing">✗ fails</span></td>'
     return '<td><span class="status s-source">✗ builds</span></td>'
 
-
-def _way_out(b: dict) -> str:
+def _way_out(b: dict, python: str) -> str:
     e = html.escape
     if b.get("requires_python"):
         if b["fixed_in"]:
-            return f"{e(b['package'])} {e(b['fixed_in'])} allows Python 3.15"
-        return f"Waiting on {e(b['package'])} to allow Python 3.15"
+            return f"{e(b['package'])} {e(b['fixed_in'])} allows Python {e(python)}"
+        return f"Waiting on {e(b['package'])} to allow Python {e(python)}"
     if b["fixed_in"]:
         return f"{e(b['package'])} {e(b['fixed_in'])} has the wheel"
-    return f"Waiting on {e(b['package'])}: no Python 3.15 wheel yet"
+    return f"Waiting on {e(b['package'])}: no Python {e(python)} wheel yet"
 
-
-def _blocker(b: dict) -> str:
+def _blocker(b: dict, python: str) -> str:
     e = html.escape
     text = f"<code>{e(b['package'])}</code> {e(b['version'])}"
     if b.get("requires_python"):
-        text += f" <small>(Requires-Python {e(b['requires_python'])}: pip won't install it on 3.15)</small>"
+        text += f" <small>(Requires-Python {e(b['requires_python'])}: pip won't install it on {(python)})</small>"
     elif b["has_sdist"] is False:
         text += " <small>(no source release)</small>"
     if b.get("note"):
@@ -336,22 +397,26 @@ def _gap_note(p: dict) -> str:
 
 
 def _blocked_table(data: dict) -> str:
+    field = _outcome_field(data)
     rows = []
     for p in sorted(blocked(data), key=lambda p: -p["stars"]):
-        cells = "".join(_cell(p, t) for t in TARGETS)
+        cells = "".join(_cell(p, t, field) for t in TARGETS)
         shown, more = _shown(p)
         extra = f"<br><small>and {more:,} more</small>" if more else ""
         rows.append(
             f'<tr><th scope="row">{_repo(p)}</th><td>{p["stars"]:,}</td>'
-            f"<td>{'<br>'.join(_blocker(b) for b in shown)}{extra}</td>{cells}"
-            f"<td>{'<br>'.join(_way_out(b) for b in shown)}{_gap_note(p) if p.get('with_gap_wheels') else ''}</td></tr>"
+            f"<td>{'<br>'.join(_blocker(b, data["python"]) for b in shown)}{extra}</td>{cells}"
+            f"<td>{'<br>'.join(_way_out(b, data["python"]) for b in shown)}{_gap_note(p) if p.get('with_gap_wheels') else ''}</td></tr>"
         )
     heads = "".join(f'<th scope="col">{html.escape(build_pages.PLATFORM_NAMES[t])}</th>' for t in TARGETS)
     return (
-        build_campaigns.table_open("Projects that can't install from wheels on Python 3.15", "caption-blocked")
+        build_campaigns.table_open(
+            f"Projects that can't install from wheels on Python {data['python']}",
+            "caption-blocked",
+        )
         + '<thead><tr><th scope="col">Project</th><th scope="col">Stars</th><th scope="col">Blocked by</th>'
         + heads
-        + '<th scope="col">Way out</th></tr></thead><tbody>'
+        + '<th scope="col">Way out </th></tr></thead><tbody>'
         + "".join(rows)
         + "</tbody></table></div>"
     )
@@ -379,7 +444,7 @@ def _packages_table(data: dict) -> str:
     return (
         build_campaigns.table_open("The packages that block them", "caption-packages")
         + '<thead><tr><th scope="col">Package</th><th scope="col">Projects</th><th scope="col">Which</th>'
-        '<th scope="col">Has a Python 3.15 wheel?</th></tr></thead><tbody>'
+        + f'<th scope="col">Has a Python {e(data["python"])} wheel?</th></tr></thead><tbody>'
         + "".join(rows)
         + "</tbody></table></div>"
     )
@@ -387,13 +452,17 @@ def _packages_table(data: dict) -> str:
 
 def _working_table(data: dict) -> str:
     e = html.escape
+    field = _outcome_field(data)
     rows = [
         f'<tr><th scope="row">{_repo(p)}</th><td>{p["stars"]:,}</td><td><code>{e(p["install"])}</code></td></tr>'
         for p in sorted(data["projects"], key=lambda p: -p["stars"])
-        if False not in p["py315"].values()
+        if False not in p[field].values()
     ]
     return (
-        build_campaigns.table_open("Projects that install from wheels on Python 3.15", "caption-working")
+        build_campaigns.table_open(
+            f"Projects that install from wheels on Python {data['python']}",
+            "caption-working",
+        )
         + '<thead><tr><th scope="col">Project</th><th scope="col">Stars</th><th scope="col">Checked as</th>'
         "</tr></thead><tbody>"
         + "".join(rows)
@@ -431,7 +500,7 @@ def _gap_paragraph(data: dict) -> str:
     return (
         f"<p>Some install from wheels today anyway with <a href=\"/wheels/\">wheelgap's gap wheels</a> (unofficial "
         f"wheels of the exact releases in the way, built from their PyPI sdists, where no official one exists): {each}. "
-        "<code>uvx wheelgap PACKAGE --deps -p 3.15 --fix</code> (or your requirements file or lockfile in place of "
+        f"<code>uvx wheelgap PACKAGE --deps -p {html.escape(data['python'])} --fix</code> (or your requirements file or lockfile in place of "
         "<code>PACKAGE --deps</code>) names them and prints the line to add.</p>"
     )
 
@@ -439,6 +508,8 @@ def _gap_paragraph(data: dict) -> str:
 def page(data: dict, preview: dict | None = None) -> str:
     e = html.escape
     summary = lede(data)
+    page_url = _page_url(data)
+    title = f"Popular Python projects on Python {data['python']}"
     n = numbers(data)
     name, many = top_blocker(data)
     targets = (
@@ -465,7 +536,7 @@ def page(data: dict, preview: dict | None = None) -> str:
         "Python 3.15 wheel already out, the fix is a newer pin, in the project or in one of its dependencies.</p>"
         + _packages_table(data)
         + "</section>"
-        + CHECK
+        + _check_box(data)
         + f'<section aria-labelledby="working"><h2 id="working">Installing from wheels on Python {e(data["python"])}</h2>'
         f"<p>The other {n['projects'] - n['blocked']:,}: every package they need has a wheel for Python "
         f"{e(data['python'])} on each platform where they installed from wheels on Python {e(_earlier(data))}.</p>"
@@ -508,7 +579,7 @@ def page(data: dict, preview: dict | None = None) -> str:
         + "<p>The projects named first are the blocked ones downloaded most from PyPI in the month before the check, "
         'as <a href="https://pypistats.org/">pypistats.org</a> counts them.</p>'
         + _not_counted(data)
-        + f'<p>Source data: <a href="{ROOT}data/python-3.15-projects.json">data/python-3.15-projects.json</a>. '
+        + f'<p>Source data: <a href="{ROOT}data/python-{e(data["python"])}-projects.json">data/python-{e(data["python"])}-projects.json</a>. '
         f"Checked with wheelgap {e(data['wheelgap'])}'s referee commands; wheelgap itself answers the same question "
         "for your own lockfile, with the release that fixes each gap.</p>"
         + "</section>"
@@ -520,10 +591,10 @@ def page(data: dict, preview: dict | None = None) -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="{e(build_pages.CSP, quote=True)}">
-  <title>{e(TITLE)}</title>
+  <title>{e(title)}</title>
   <meta name="description" content="{e(summary, quote=True)}">
-{build_campaigns.og_tags(TITLE, summary, URL, preview)}
-  <link rel="canonical" href="{e(URL, quote=True)}">
+{build_campaigns.og_tags(title, summary, page_url, preview)}
+  <link rel="canonical" href="{e(page_url, quote=True)}">
 {build_campaigns.stylesheets(ROOT)}
   <link rel="icon" href="{ROOT}favicon.svg" type="image/svg+xml">
 </head>
@@ -542,13 +613,13 @@ def page(data: dict, preview: dict | None = None) -> str:
 
 def build(data_path: Path, site: Path) -> Path:
     data = load(data_path)
-    out = site / "python-3.15"
+    out = site / _page_slug(data)
     out.mkdir(parents=True, exist_ok=True)
     # The link preview card, if share_cards.py installed one drawn from this data (see share_cards.install).
     preview = card(data) if (out / "og.png").is_file() else None
     path = out / "index.html"
     path.write_text(page(data, preview), encoding="utf-8")
-    build_campaigns.add_to_sitemap(site, [URL])
+    build_campaigns.add_to_sitemap(site, [_page_url(data)])
     return path
 
 
