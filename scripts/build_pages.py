@@ -171,8 +171,8 @@ def answer_title(package: dict, columns: dict[str, int], python: str) -> str:
     missing = [
         PLATFORM_NAMES[pl] for pl, i in columns.items() if package["results"][i] not in build_badges.INSTALLABLE
     ]
-    if wheel == 0:
-        return f"Does {name} have Python {python} wheels? No, on 0 of {total}: not {_missing_names(missing)}"
+    if wheel == 0:  # naming three of the eight it's missing on would read as if it had the rest
+        return f"Does {name} have Python {python} wheels? No, on none of the {total} platforms"
     return f"Does {name} have Python {python} wheels? On {wheel} of {total}: not {_missing_names(missing)}"
 
 
@@ -199,6 +199,9 @@ def package_card(package: dict, scan: dict, python: str) -> dict | None:
         headline = f"{name} has Python {python} wheels on all {total} platforms"
         version = f" {package['version']}" if package.get("version") else ""
         lines = [f"{name}{version} · #{package['rank']} by downloads"]
+    elif wheel == 0:
+        headline = f"{name} has no Python {python} wheels yet"
+        lines = [f"None of the {total} platforms has one"]
     else:
         headline = f"{name} has Python {python} wheels on {wheel} of {total}"
         lines = [f"Not yet on {_missing_names(missing)}"]

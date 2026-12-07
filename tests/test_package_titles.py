@@ -70,7 +70,7 @@ class TitleTests(unittest.TestCase):
     def test_no_coverage(self):
         data = scan([])
         title = build_pages.answer_title(package(1, "numpy", set(PLATFORMS[:8])), columns(data), "3.15")
-        self.assertEqual(title, "Does numpy have Python 3.15 wheels? No, on 0 of 8: not Linux x86_64, Linux ARM64, Alpine x86_64, …")
+        self.assertEqual(title, "Does numpy have Python 3.15 wheels? No, on none of the 8 platforms")
 
     def test_a_lookup_error_has_no_answer(self):
         data = scan([])
@@ -117,6 +117,12 @@ class CardTests(unittest.TestCase):
         card = build_pages.package_card(package(1, "cryptography", {"macos-x86_64"}), data, "3.15")
         self.assertEqual(card["headline"], "cryptography has Python 3.15 wheels on 7 of 8")
         self.assertEqual(card["lines"], ["Not yet on macOS Intel"])
+        self.assertEqual(card["colour"], "freethreaded")
+
+    def test_no_coverage_card(self):
+        card = build_pages.package_card(package(1, "numpy", set(PLATFORMS[:8])), scan([]), "3.15")
+        self.assertEqual(card["headline"], "numpy has no Python 3.15 wheels yet")
+        self.assertEqual(card["lines"], ["None of the 8 platforms has one"])
         self.assertEqual(card["colour"], "freethreaded")
 
     def test_no_card_for_a_lookup_error(self):
