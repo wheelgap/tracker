@@ -4,9 +4,11 @@ which package stops it and whether a release with the wheel is already out.
 
     python3 scripts/build_python315_page.py data/python-3.15-projects.json _site [data/coverage.json]
 
-Writes <site>/python-3.15/index.html, and a page of its own for each project (<site>/python-3.15/p/OWNER/NAME/, its
-row's status and blockers, to share), and adds them to <site>/sitemap.xml, so run it after build_pages.py, which writes
-the sitemap. With data/coverage.json, each project's card and share text name its most downloaded blockers first.
+Writes <site>/python-3.15/index.html, the most-wanted Python 3.15 wheels (<site>/python-3.15/most-wanted/: the packages
+with no 3.15 wheel in any release yet, by the projects they block, apart from those a newer release already fixes), and
+a page of its own for each project (<site>/python-3.15/p/OWNER/NAME/, its row's status and blockers, to share), and adds
+them to <site>/sitemap.xml, so run it after build_pages.py, which writes the sitemap and the package pages the lists
+link. With data/coverage.json, each project's card and share text name its most downloaded blockers first.
 Plain HTML, no JavaScript, under the site's usual CSP; every value from the file is escaped. The file is
 a dated snapshot, checked by hand (see "How this was checked" on the page): nothing here fetches or reruns it. A file
 that fails check() stops with an error, so the publish step can warn and leave the page out.
@@ -31,6 +33,7 @@ else:
 
 BASE = build_pages.BASE_URL
 URL = f"{BASE}python-3.15/"
+WANTED_URL = f"{URL}most-wanted/"
 ROOT = "../"
 TITLE = "Popular Python projects on Python 3.15"
 TARGETS = ("linux-x86_64", "macos-arm64", "win-amd64")
@@ -229,7 +232,7 @@ def load_upstream(path: Path) -> dict[str, dict]:
     (the tests check the committed file, so a bad one is caught before it gets here).
 
     The page reads the global rather than taking it as a parameter because the render helpers (_way_out, _blocker,
-    _packages_table) are called from many places that all answer the same question: where is this package's 3.15
+    _packages_tables) are called from many places that all answer the same question: where is this package's 3.15
     wheel work upstream?"""
     global UPSTREAM
     UPSTREAM = {}
@@ -302,16 +305,71 @@ def numbers(data: dict) -> dict[str, int]:
     }
 
 
+# What a blocked project is waiting on, per blocker (blocker_kind()): a missing Python 3.15 wheel nobody has
+# released yet ("wheel", the most-wanted list), a newer release that already fixes it but that the project's pins keep
+# out ("pin"), or a new release that allows Python 3.15 at all, or the project's own ("release").
+OWN = re.compile(r"pip install ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==")
+
+
+def own_package(p: dict) -> str:
+    """The project's own package, by canonical name: NAME in "pip install NAME==VERSION" (checked as its users install
+    it), or the repository's name for one checked from its own pyproject.toml ("pip install ."); "" otherwise."""
+    if m := OWN.match(p["install"]):
+        return build_pages.canonical(m[1])
+    if p["install"].startswith("pip install ."):
+        return build_pages.canonical(p["repo"].split("/")[1])
+    return ""
+
+
+def blocker_kind(p: dict, b: dict) -> str:
+    """"wheel", "pin" or "release" (see above). Only "wheel" is a package's wheel that the project is waiting on."""
+    if build_pages.canonical(b["package"]) == own_package(p):
+        return "release"  # TensorFlow waiting on tensorflow is the project itself, not a package in its way
+    if b["fixed_in"]:
+        return "pin"
+    if b.get("requires_python"):
+        return "release"  # no release allows Python 3.15 yet: a metadata change, not a wheel
+    return "wheel"
+
+
+def _where_blocks(p: dict, b: dict) -> set[str]:
+    """The platforms where this blocker keeps this project out: its targets that the project fails on."""
+    return {t for t in b["targets"] if p["py315"].get(t) is False} or set(b["targets"])
+
+
+def package_rows(data: dict, kind: str) -> list[dict]:
+    """The packages blocking projects in the way blocker_kind() calls `kind`, each with the projects it blocks (each
+    once, however many platforms or spellings), their combined stars and known monthly PyPI downloads, and the
+    platforms it blocks them on. Sorted by projects blocked, then combined stars, then name."""
+    by_package: dict[str, list[tuple[dict, dict]]] = {}
+    for project in blocked(data):
+        for blocker in project["blockers"]:
+            if blocker_kind(project, blocker) == kind:
+                by_package.setdefault(build_pages.canonical(blocker["package"]), []).append((project, blocker))
+    rows = []
+    for key, entries in by_package.items():
+        unique = {project["repo"].lower(): project for project, _ in entries}
+        projects = sorted(unique.values(), key=lambda p: (-p["stars"], p["repo"].lower()))
+        reported = [p["downloads_last_month"] for p in projects if "downloads_last_month" in p]
+        where = set().union(*(_where_blocks(p, b) for p, b in entries))
+        rows.append({
+            "key": key, "name": entries[0][1]["package"], "projects": projects, "entries": entries,
+            "stars": sum(p["stars"] for p in projects),
+            "downloads": sum(reported) if reported else None, "reported": len(reported),
+            "platforms": [t for t in TARGETS if t in where],
+        })  # fmt: skip
+    return sorted(rows, key=lambda row: (-len(row["projects"]), -row["stars"], row["key"]))
+
+
+def wanted_packages(data: dict) -> list[dict]:
+    """The most-wanted Python 3.15 wheels: packages with no release with the wheel yet, by the projects they block."""
+    return package_rows(data, "wheel")
+
+
 def top_blocker(data: dict) -> tuple[str, int]:
-    """The package that blocks the most projects (ties: the first in name order), and how many; ("", 0) if none."""
-    count: dict[str, int] = {}
-    for p in blocked(data):
-        for name in {b["package"] for b in p["blockers"]}:
-            count[name] = count.get(name, 0) + 1
-    if not count:
-        return "", 0
-    name = min(count, key=lambda n: (-count[n], n.lower()))
-    return name, count[name]
+    """The missing wheel that blocks the most projects (wanted_packages()), and how many; ("", 0) if none."""
+    rows = wanted_packages(data)
+    return (rows[0]["name"], len(rows[0]["projects"])) if rows else ("", 0)
 
 
 def best_known(data: dict, most: int = 4) -> list[str]:
@@ -347,7 +405,7 @@ def card(data: dict) -> dict:
     lines = [
         f"Including {_join(names)}" if names else
         f"{_weeks(data['python_released'], data['generated'])} weeks after Python {data['python']} came out",
-        f"{n['bump']:,} just need newer pins · {name} alone blocks {many:,}",
+        f"{n['bump']:,} just need newer pins" + (f" · {name} alone blocks {many:,}" if many else ""),
     ]
     return build_platform_pages.share_card(
         URL, f"Python {data['python']}",
@@ -465,38 +523,147 @@ def _blocked_table(data: dict) -> str:
     )
 
 
-def _packages_table(data: dict) -> str:
+def _download_total(row: dict) -> str:
+    """The blocked projects' monthly PyPI downloads, and how many of them the data has a count for."""
+    total = row["downloads"]
+    if total is None:
+        return "Unknown"
+    count = len(row["projects"])
+    coverage = f" ({row['reported']} of {count} projects)" if row["reported"] < count else ""
+    return f"{total:,}{coverage}"
+
+
+def _package_cell(row: dict, root: str, pages: frozenset[str]) -> str:
+    """The package's name, linked to its own page on the site where it has one, and the platforms it blocks the
+    projects on when that isn't all three."""
     e = html.escape
-    by: dict[str, list[dict]] = {}
-    fixed: dict[str, str | None] = {}
-    for p in blocked(data):
-        for b in p["blockers"]:
-            by.setdefault(b["package"], []).append(p)
-            if b["fixed_in"] and (b["package"] not in fixed or fixed[b["package"]] is None):
-                fixed[b["package"]] = b["fixed_in"]
-            fixed.setdefault(b["package"], b["fixed_in"])
-    rows = []
-    for name in sorted(by, key=lambda n: (-len(by[n]), n.lower())):
-        projects = ", ".join(
-            f'<a href="p/{e(p["repo"], quote=True)}/">{e(p["repo"])}</a>' for p in sorted(by[name], key=lambda p: -p["stars"])
+    name = f"<code>{e(row['name'])}</code>"
+    if row["key"] in pages:
+        name = f'<a href="{e(root, quote=True)}p/{e(row["key"], quote=True)}/">{name}</a>'
+    if len(row["platforms"]) < len(TARGETS):
+        name += f"<br><small>on {_join([e(build_pages.PLATFORM_NAMES[t]) for t in row['platforms']])} only</small>"
+    return name
+
+
+def _project_links(row: dict, prefix: str) -> str:
+    e = html.escape
+    return ", ".join(f'<a href="{prefix}{e(p["repo"], quote=True)}/">{e(p["repo"])}</a>' for p in row["projects"])
+
+
+def _pin_status(row: dict) -> str:
+    e = html.escape
+    blockers = [b for _, b in row["entries"]]
+    releases = sorted({b["fixed_in"] for b in blockers})
+    which = _join([e(v) for v in releases])
+    if all(b.get("requires_python") for b in blockers):
+        return f"{which} allows Python 3.15"
+    return f"From {which}: pins keep these projects on older releases" if len(releases) == 1 else f"In {which}, depending on the project"
+
+
+def _release_status(row: dict) -> str:
+    e = html.escape
+    reasons = []
+    for p, b in row["entries"]:
+        if build_pages.canonical(b["package"]) == own_package(p):
+            why = f"The project's own release, {e(b['version'])}: " + (
+                f"its Requires-Python {e(b['requires_python'])} leaves 3.15 out" if b.get("requires_python") else "no Python 3.15 wheel yet"
+            )
+        else:
+            why = f"No release allows Python 3.15 yet (Requires-Python {e(b['requires_python'])})"
+        if why not in reasons:
+            reasons.append(why + _upstream(b))
+    return "<br>".join(reasons)
+
+
+def _packages_tables(data: dict, prefix: str, root: str, pages: frozenset[str], heading: str) -> str:
+    """The packages behind the blocked projects, in three lists: the missing wheels (most-wanted), the ones a newer
+    release already fixes, and the releases that don't allow Python 3.15 or are the project's own. `prefix` leads to
+    the project pages, `root` to the site's root (for the package pages that exist: `pages`), `heading` is h2 or h3."""
+    e = html.escape
+    py = e(data["python"])
+    wanted, pins, releases = package_rows(data, "wheel"), package_rows(data, "pin"), package_rows(data, "release")
+    out = f'<{heading} id="wanted">Missing Python {py} wheels</{heading}>'
+    if wanted:
+        rows = "".join(
+            f'<tr><th scope="row">{_package_cell(row, root, pages)}</th><td>{len(row["projects"]):,}</td>'
+            f'<td>{row["stars"]:,}</td><td>{_download_total(row)}</td><td>{_project_links(row, prefix)}</td>'
+            f'<td>No: waiting on its maintainers{next((u for _, b in row["entries"] if (u := _upstream(b))), "")}</td></tr>'
+            for row in wanted
         )
-        entry = UPSTREAM.get(name)
-        upstream = (
-            f' (<a href="{e(entry["url"], quote=True)}">upstream: {e(entry["upstream"])}</a>)' if entry and not fixed[name] else ""
+        out += (
+            f"<p>No release of these has a Python {py} wheel yet. Each project counts once per package, on whichever "
+            "of the three platforms the package blocks it; sorted by projects blocked, then their combined stars.</p>"
+            + build_campaigns.table_open(f"Missing Python {py} wheels, by the projects they block", "caption-packages")
+            + '<thead><tr><th scope="col">Package</th><th scope="col">Projects</th><th scope="col">Combined GitHub stars</th>'
+            '<th scope="col">Monthly PyPI downloads of the blocked projects</th><th scope="col">Which projects</th>'
+            f'<th scope="col">Has a Python {py} wheel?</th></tr></thead><tbody>'
+            + rows + "</tbody></table></div>"
         )
-        status = (
-            f"Yes, from {e(fixed[name])}: pins keep these projects on older releases"
-            if fixed[name]
-            else f"No: waiting on its maintainers{upstream}"
+    else:
+        out += f"<p>No popular project here is waiting on a missing Python {py} wheel.</p>"
+    if pins:
+        rows = "".join(
+            f'<tr><th scope="row">{_package_cell(row, root, pages)}</th><td>{len(row["projects"]):,}</td>'
+            f'<td>{_project_links(row, prefix)}</td><td>{_pin_status(row)}</td></tr>'
+            for row in pins
         )
-        rows.append(f'<tr><th scope="row"><code>{e(name)}</code></th><td>{len(by[name]):,}</td><td>{projects}</td><td>{status}</td></tr>')
-    return (
-        build_campaigns.table_open("The packages that block them", "caption-packages")
-        + '<thead><tr><th scope="col">Package</th><th scope="col">Projects</th><th scope="col">Which</th>'
-        '<th scope="col">Has a Python 3.15 wheel?</th></tr></thead><tbody>'
-        + "".join(rows)
-        + "</tbody></table></div>"
+        out += (
+            f'<{heading} id="pins">Already fixed upstream, but these projects pin an older release</{heading}>'
+            f"<p>A newer release of each of these already installs on Python {py}; a pin, in the project or in one of "
+            "its dependencies, keeps it on the old one.</p>"
+            + build_campaigns.table_open("Already fixed upstream, but these projects pin an older release", "caption-pins")
+            + '<thead><tr><th scope="col">Package</th><th scope="col">Projects</th><th scope="col">Which projects</th>'
+            '<th scope="col">Fixed in</th></tr></thead><tbody>'
+            + rows + "</tbody></table></div>"
+        )
+    if releases:
+        rows = "".join(
+            f'<tr><th scope="row">{_package_cell(row, root, pages)}</th><td>{len(row["projects"]):,}</td>'
+            f'<td>{_project_links(row, prefix)}</td><td>{_release_status(row)}</td></tr>'
+            for row in releases
+        )
+        out += (
+            f'<{heading} id="releases">Waiting on a release, not a wheel</{heading}>'
+            f"<p>Releases whose Requires-Python leaves Python {py} out, and projects waiting on their own release.</p>"
+            + build_campaigns.table_open("Waiting on a release, not a wheel", "caption-releases")
+            + '<thead><tr><th scope="col">Package</th><th scope="col">Projects</th><th scope="col">Which projects</th>'
+            '<th scope="col">Why</th></tr></thead><tbody>'
+            + rows + "</tbody></table></div>"
+        )
+    return out
+
+
+def _wanted_headline(data: dict, ranked: list[dict]) -> str:
+    if not ranked:
+        return f"No popular project is waiting on a missing Python {data['python']} wheel in this snapshot"
+    first = ranked[0]
+    count = len(first["projects"])
+    return f"{first['name']} is blocking {_plural(count, 'popular project', 'popular projects')} on Python {data['python']}"
+
+
+def most_wanted_card(data: dict) -> dict:
+    """The most-wanted page's link preview card: the missing wheel that blocks the most projects, and which."""
+    ranked = wanted_packages(data)
+    lines = []
+    if ranked:
+        first = ranked[0]
+        names = [p["name"] for p in first["projects"]]
+        if len(names) > 3:
+            names = names[:3] + [f"{len(names) - 3:,} more"]
+        lines = [f"{first['stars']:,} combined GitHub stars", f"Including {_join(names)}"]
+    return build_platform_pages.share_card(
+        WANTED_URL, "Most-wanted wheels", _wanted_headline(data, ranked), lines, "freethreaded"
     )
+
+
+def most_wanted_page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozenset()) -> str:
+    """pages: the packages with a page of their own on the site (<site>/p/NAME/), to link."""
+    content = (
+        _packages_tables(data, "../p/", "../../", pages, "h2")
+        + '<p><a href="../">All Python 3.15 projects</a> · <a href="../#method">How the projects were checked</a></p>'
+    )
+    title = f"Most-wanted wheels for Python {data['python']}"
+    return _snapshot_page(data, title, title, _wanted_headline(data, wanted_packages(data)), content, WANTED_URL, "../../", preview)
 
 
 def _working_table(data: dict) -> str:
@@ -571,12 +738,12 @@ PILLS = (
 )
 
 
-def page(data: dict, preview: dict | None = None) -> str:
+def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozenset()) -> str:
+    """pages: the packages with a page of their own on the site (<site>/p/NAME/), to link."""
     e = html.escape
     summary = lede(data)
     n = numbers(data)
     name, many = top_blocker(data)
-    meta = _meta(data)
     content = (
         f'<section aria-labelledby="blocked"><h2 id="blocked">Still blocked on Python {e(data["python"])}</h2>'
         f"<p>{n['blocked']:,} projects, {n['everywhere']:,} of them on all three platforms. <strong>Blocked by</strong> "
@@ -586,9 +753,12 @@ def page(data: dict, preview: dict | None = None) -> str:
         + _blocked_table(data)
         + "</section>"
         + '<section aria-labelledby="packages"><h2 id="packages">The packages behind them</h2>'
-        f"<p><code>{e(name)}</code> alone blocks {_plural(many, 'project', 'projects')}. For the packages with a "
-        "Python 3.15 wheel already out, the fix is a newer pin, in the project or in one of its dependencies.</p>"
-        + _packages_table(data)
+        + (f"<p><code>{e(name)}</code> alone blocks {_plural(many, 'project', 'projects')}, with no Python 3.15 wheel "
+           "in any release yet. " if many else "<p>")
+        + "For the packages with a Python 3.15 wheel already out, the fix is a newer pin, in the project or in one of "
+        'its dependencies. <a href="most-wanted/">The most-wanted Python 3.15 wheels</a> has these lists on a page of '
+        "its own, to share.</p>"
+        + _packages_tables(data, "p/", ROOT, pages, "h3")
         + "</section>"
         + CHECK
         + f'<section aria-labelledby="working"><h2 id="working">Installing from wheels on Python {e(data["python"])}</h2>'
@@ -639,25 +809,30 @@ def page(data: dict, preview: dict | None = None) -> str:
         + "</section>"
         + f'<p><a href="{ROOT}platforms/">Wheel coverage by platform</a> · <a href="{ROOT}">Search packages</a></p>'
     )
+    return _snapshot_page(data, TITLE, f"Can you install it on Python {data['python']}?", summary, content, URL, ROOT, preview)
+
+
+def _snapshot_page(data: dict, title: str, headline: str, summary: str, content: str, url: str, root: str, preview: dict | None) -> str:
+    e = html.escape
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="{e(build_pages.CSP, quote=True)}">
-  <title>{e(TITLE)}</title>
+  <title>{e(title)}</title>
   <meta name="description" content="{e(summary, quote=True)}">
-{build_campaigns.og_tags(TITLE, summary, URL, preview)}
-  <link rel="canonical" href="{e(URL, quote=True)}">
-{build_campaigns.stylesheets(ROOT)}
-  <link rel="icon" href="{ROOT}favicon.svg" type="image/svg+xml">
+{build_campaigns.og_tags(title, summary, url, preview)}
+  <link rel="canonical" href="{e(url, quote=True)}">
+{build_campaigns.stylesheets(root)}
+  <link rel="icon" href="{root}favicon.svg" type="image/svg+xml">
 </head>
 <body>
-{build_campaigns.site_header(ROOT)}
+{build_campaigns.site_header(root)}
   <header class="wrap" id="page_content">
-    <h1>Can you install it on Python {e(data["python"])}?</h1>
+    <h1>{e(headline)}</h1>
     <p class="lede">{e(summary)}</p>
-    {meta}
+    {_meta(data)}
   </header>
   <main class="wrap">{content}</main>
 {build_campaigns.FOOTER}
@@ -1108,9 +1283,16 @@ def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     # The link preview card, if share_cards.py installed one drawn from this data (see share_cards.install).
     preview = card(data) if (out / "og.png").is_file() else None
+    # The package pages build_pages.py wrote, run first: a package in the lists links its page where it has one.
+    names = {build_pages.canonical(b["package"]) for p in blocked(data) for b in p["blockers"]}
+    pages = frozenset(n for n in names if (site / "p" / n / "index.html").is_file())
     path = out / "index.html"
-    path.write_text(page(data, preview), encoding="utf-8")
-    urls = [URL]
+    path.write_text(page(data, preview, pages), encoding="utf-8")
+    wanted = out / "most-wanted"
+    wanted.mkdir(exist_ok=True)
+    wanted_preview = most_wanted_card(data) if (wanted / "og.png").is_file() else None
+    (wanted / "index.html").write_text(most_wanted_page(data, wanted_preview, pages), encoding="utf-8")
+    urls = [URL, WANTED_URL]
     for p in data["projects"]:  # check() has made sure each repo is a safe OWNER/NAME
         folder = out / "p" / p["repo"]
         folder.mkdir(parents=True, exist_ok=True)

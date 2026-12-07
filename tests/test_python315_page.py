@@ -42,7 +42,8 @@ def sample():
             project("big/works", 900),
             project("onnx/user-a", 800, dict(ALL_FAIL), [blocker("onnxruntime", "1.32.0", has_sdist=False)]),
             project("onnx/user-b", 700, dict(ALL_FAIL), [blocker("onnxruntime", "1.32.0", has_sdist=False)]),
-            project("pin/pandas", 600, dict(ALL_FAIL), [blocker("pandas", "2.3.3", fixed_in="3.1.2")]),
+            {**project("pin/pandas", 600, dict(ALL_FAIL), [blocker("pandas", "2.3.3", fixed_in="3.1.2")]),
+             "install": "pip install -r requirements.txt"},  # checked from its requirements: pandas isn't its own
             project("win/only", 500, {**FINE, "win-amd64": False},
                     [blocker("windows-curses", "2.4.2", has_sdist=False, targets=["win-amd64"])]),
             project("linux/only", 400, {"linux-x86_64": False, "macos-arm64": None, "win-amd64": None},
@@ -87,7 +88,8 @@ def test_page_shows_builds_fails_and_wheels_per_platform():
     out = page_mod.page(sample())
     assert check_tables(out) == [
         "Projects that can't install from wheels on Python 3.15",
-        "The packages that block them",
+        "Missing Python 3.15 wheels, by the projects they block",
+        "Already fixed upstream, but these projects pin an older release",
         "Projects that install from wheels on Python 3.15",
     ]
     blocked = out.split('id="caption-blocked"')[1].split("</table>")[0]
@@ -102,7 +104,7 @@ def test_page_shows_builds_fails_and_wheels_per_platform():
     assert "big/works" not in blocked
     working = out.split('id="caption-working"')[1].split("</table>")[0]
     assert "big/works" in working and "pin/pandas" not in working
-    assert "Yes, from 3.1.2: pins keep these projects on older releases" in out and "No: waiting on its maintainers" in out
+    assert "From 3.1.2: pins keep these projects on older releases" in out and "No: waiting on its maintainers" in out
     assert "?py=3.15" in out  # the box that checks your own repo on 3.15
     assert "a list, book, course or data" in out and "a/list" in out  # the folded list of what isn't counted
 
@@ -472,7 +474,8 @@ def test_build_writes_every_project_page_with_its_tags_and_sitemap_entry(tmp_pat
         assert found["og:image"] == f"{page_mod.BASE}og.png"  # no card installed: the site's own
         assert found["twitter:card"] == "summary_large_image" and "twitter:image" not in found
         assert f'content="{html.escape(page_mod.build_pages.CSP, quote=True)}"' in out
-    assert sitemap.count("<loc>") == 1 + 1 + len(sample()["projects"])  # the site, the page and each project
+    assert sitemap.count(f"<loc>{page_mod.WANTED_URL}</loc>") == 1
+    assert sitemap.count("<loc>") == 3 + len(sample()["projects"])  # the site, both index pages and each project
 
 
 def test_share_cards_makes_a_card_for_each_project_from_the_same_data(tmp_path):
@@ -853,3 +856,155 @@ def test_the_build_loads_the_upstream_file_and_links_without_it_changes_nothing(
         assert "upstream:" not in out
     finally:
         page_mod.UPSTREAM = {}
+
+
+def wanted_sample():
+    """Every kind of package in a blocked project's way: a missing wheel, one a newer release fixes, one whose
+    Requires-Python leaves 3.15 out, the project's own, and a missing wheel that blocks on one platform only."""
+    data = sample()
+    a = project("team/a", 90, dict(ALL_FAIL), [blocker("slow_pkg", "1"), blocker("Slow-Pkg", "2"), blocker("zeta", "1")])
+    b = project("team/b", 60, dict(ALL_FAIL), [blocker("slow_pkg", "1"), blocker("PyYAML", "6.0.2", fixed_in="6.0.4")])
+    c = project("team/c", 30, dict(ALL_FAIL), [blocker("zeta", "1", fixed_in="2"), blocker("pyyaml", "6.0.3", fixed_in="6.0.4"),
+                                                {**blocker("old-meta", "1"), "requires_python": "<3.15,>=3.10"}])
+    d = project("team/d", 20, dict(ALL_FAIL), [blocker("d", "1.0", has_sdist=False), blocker("pyyaml", "6.0.1", fixed_in="6.0.4")])
+    e = project("team/e", 10, {"linux-x86_64": False, "macos-arm64": True, "win-amd64": None},
+                [blocker("linux-thing", "1", targets=["linux-x86_64"]), blocker("zeta", "1", targets=["linux-x86_64"])])
+    a["downloads_last_month"], b["downloads_last_month"] = 150, 0
+    data["projects"] = [a, b, c, d, e]
+    return data
+
+
+def test_only_missing_wheels_are_ranked_and_pins_and_releases_are_listed_apart():
+    data = wanted_sample()
+    assert page_mod.check(data) == []
+    ranked = page_mod.wanted_packages(data)
+    # A fixed blocker (PyYAML in all three projects, zeta in team/c), a Requires-Python one (old-meta) and the project's
+    # own package (d, for team/d) are never a most-wanted wheel, however many projects they're in.
+    assert [row["key"] for row in ranked] == ["slow-pkg", "zeta", "linux-thing"]
+    slow, zeta, linux = ranked
+    assert [p["repo"] for p in slow["projects"]] == ["team/a", "team/b"]  # once each, whatever the spelling
+    assert (slow["stars"], slow["downloads"], slow["reported"], slow["platforms"]) == (150, 150, 2, list(page_mod.TARGETS))
+    assert [p["repo"] for p in zeta["projects"]] == ["team/a", "team/e"]  # not team/c, where 2 has the wheel
+    assert zeta["platforms"] == list(page_mod.TARGETS) and linux["platforms"] == ["linux-x86_64"]
+    assert page_mod.top_blocker(data) == ("slow_pkg", 2)
+    pins = page_mod.package_rows(data, "pin")
+    assert [(row["key"], len(row["projects"])) for row in pins] == [("pyyaml", 3), ("zeta", 1)]
+    assert [row["key"] for row in page_mod.package_rows(data, "release")] == ["old-meta", "d"]
+    # Ties on projects go to the combined stars, not to whichever projects happen to have a download count.
+    data["projects"][4]["stars"] = 200
+    assert [row["key"] for row in page_mod.wanted_packages(data)][:2] == ["zeta", "slow-pkg"]
+
+
+def test_own_package_is_the_one_its_users_install_or_the_repo_checked_from_its_pyproject():
+    p = project("org/tool", 1)
+    assert page_mod.own_package(p) == "tool"
+    assert page_mod.own_package({**p, "install": "pip install Some_Tool[all]==1.0"}) == "some-tool"
+    assert page_mod.own_package({**p, "install": "pip install . (pyproject.toml dependencies)"}) == "tool"
+    assert page_mod.own_package({**p, "install": "pip install -r requirements.txt"}) == ""
+
+
+def test_the_lists_say_what_each_package_is_waiting_for():
+    data = wanted_sample()
+    out = page_mod.most_wanted_page(data, pages=frozenset({"slow-pkg"}))
+    assert check_tables(out) == [
+        "Missing Python 3.15 wheels, by the projects they block",
+        "Already fixed upstream, but these projects pin an older release",
+        "Waiting on a release, not a wheel",
+    ]
+    wanted = out.split('id="caption-packages"')[1].split("</table>")[0]
+    pins = out.split('id="caption-pins"')[1].split("</table>")[0]
+    releases = out.split('id="caption-releases"')[1].split("</table>")[0]
+    assert "pyyaml" not in wanted.lower() and "old-meta" not in wanted and "<code>d</code>" not in wanted
+    assert '<a href="../../p/slow-pkg/"><code>slow_pkg</code></a>' in wanted  # its package page exists
+    assert "<code>zeta</code>" in wanted and 'href="../../p/zeta/"' not in wanted  # no page: no link
+    row = wanted.split("<code>linux-thing</code>")[1].split("</tr>")[0]
+    assert "on Linux x86_64 only" in row
+    assert "only</small>" not in wanted.split("<code>zeta</code>")[1].split("</tr>")[0]
+    assert "<td>150</td>" in wanted and "<td>Unknown</td>" in wanted  # team/a's 150 and team/b's 0; nothing for team/c
+    row = pins.split("<code>PyYAML</code>")[1].split("</tr>")[0]
+    assert "<td>3</td>" in row and "From 6.0.4: pins keep these projects on older releases" in row
+    assert "No release allows Python 3.15 yet (Requires-Python &lt;3.15,&gt;=3.10)" in releases
+    assert "The project's own release, 1.0: no Python 3.15 wheel yet" in releases
+    assert 'href="../p/team/a/"' in wanted  # the project pages, from python-3.15/most-wanted/
+
+
+def test_upstream_links_only_where_the_wheel_is_still_awaited():
+    data = wanted_sample()
+    page_mod.UPSTREAM = {"zeta": upstream_entry(), "PyYAML": upstream_entry(upstream="yaml/pyyaml#9",
+                                                                            url="https://github.com/yaml/pyyaml/issues/9")}
+    try:
+        out = page_mod.most_wanted_page(data)
+    finally:
+        page_mod.UPSTREAM = {}
+    wanted = out.split('id="caption-packages"')[1].split("</table>")[0]
+    pins = out.split('id="caption-pins"')[1].split("</table>")[0]
+    assert wanted.count("upstream: owner/repo#1") == 1 and "upstream: yaml/pyyaml#9" not in out
+
+
+def test_most_wanted_page_card_and_sitemap_share_the_winner(tmp_path, monkeypatch):
+    monkeypatch.setattr(page_mod, "UPSTREAM", {})
+    path = tmp_path / "projects.json"
+    data = sample()
+    data["projects"][1]["downloads_last_month"] = 75
+    path.write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "python-3.15-upstream.json").write_text(
+        json.dumps({"schema": 1, "generated": "2026-12-07", "packages": {"onnxruntime": upstream_entry()}, "none_found": []}),
+        encoding="utf-8",
+    )
+    site = tmp_path / "site"
+    (site / "p" / "onnxruntime").mkdir(parents=True)
+    (site / "p" / "onnxruntime" / "index.html").write_text("", encoding="utf-8")  # as build_pages.py writes it
+    main = page_mod.build(path, site)
+    dest = main.parent / "most-wanted"
+    card = page_mod.most_wanted_card(data)
+    text = (dest / "index.html").read_text(encoding="utf-8")
+    assert card["headline"] == "onnxruntime is blocking 2 popular projects on Python 3.15"
+    assert card["lines"] == ["1,500 combined GitHub stars", "Including user-a and user-b"]
+    assert card["headline"] in text
+    assert f'<link rel="canonical" href="{page_mod.URL}most-wanted/">' in text
+    assert 'href="most-wanted/"' in main.read_text(encoding="utf-8")
+    assert '<a href="../p/onnxruntime/"><code>onnxruntime</code></a>' in main.read_text(encoding="utf-8")
+    assert card["image"] not in text
+    assert 'href="../p/onnx/user-a/"' in text and 'href="../p/onnx/user-b/"' in text
+    assert '<a href="../../p/onnxruntime/"><code>onnxruntime</code></a>' in text
+    assert "75 (1 of 2 projects)" in text
+    assert "upstream: owner/repo#1" in text and "From 3.1.2" in text
+    (dest / "og.png").write_bytes(b"installed")
+    page_mod.build(path, site)
+    text = (dest / "index.html").read_text(encoding="utf-8")
+    assert card["image"] in text and html.escape(card["alt"], quote=True) in text
+    assert (site / "sitemap.xml").read_text(encoding="utf-8").count(f"<loc>{page_mod.URL}most-wanted/</loc>") == 1
+
+
+def test_with_no_missing_wheel_the_page_and_card_say_so():
+    data = sample()
+    data["projects"] = [data["projects"][0], data["projects"][3]]  # only pandas, which a newer release fixes
+    assert page_mod.wanted_packages(data) == [] and page_mod.top_blocker(data) == ("", 0)
+    card = page_mod.most_wanted_card(data)
+    assert card["headline"] == "No popular project is waiting on a missing Python 3.15 wheel in this snapshot"
+    assert card["lines"] == []
+    assert page_mod.card(data)["lines"][1] == "1 just need newer pins"
+    out = page_mod.page(data)
+    assert "alone blocks" not in out and "No popular project here is waiting on a missing Python 3.15 wheel." in out
+
+
+def test_committed_ranking_only_ranks_missing_wheels():
+    data = page_mod.load(DATA)
+    ranked = page_mod.wanted_packages(data)
+    assert (ranked[0]["name"], len(ranked[0]["projects"])) == ("onnxruntime", 6)
+    for row in ranked:  # nothing a newer release fixes, nothing refused for its Requires-Python, no project's own
+        for p, b in row["entries"]:
+            assert b["fixed_in"] is None and not b.get("requires_python"), (row["key"], p["repo"])
+            assert build_pages_canonical(b["package"]) != page_mod.own_package(p), (row["key"], p["repo"])
+    keys = {row["key"] for row in ranked}
+    assert not keys & {"pyyaml", "pillow", "numpy", "torch", "pandas", "tree-sitter", "pydantic-core"}
+    assert not keys & {"tensorflow", "ray", "vllm", "graphrag", "crewai"}  # the projects' own packages
+    pins = {row["key"] for row in page_mod.package_rows(data, "pin")}
+    assert {"pyyaml", "pillow", "torch"} <= pins
+    card = page_mod.most_wanted_card(data)
+    assert card["headline"] == "onnxruntime is blocking 6 popular projects on Python 3.15"
+    assert card["lines"][0] == f"{ranked[0]['stars']:,} combined GitHub stars"
+
+
+def build_pages_canonical(name):
+    return page_mod.build_pages.canonical(name)
