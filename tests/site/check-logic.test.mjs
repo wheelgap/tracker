@@ -5,7 +5,7 @@ import {
   PLATFORMS, PYTHONS, ARM_PLATFORMS, parseRepo, inputHint, rawUrl, pickLockfile, autoPick, isSideFile, pickRequestedFile, isReadableFile, fileKind, toQuery, fromQuery, presetFromQuery, namedPresetFromQuery, withPreset, sortPythons, freeThreaded, fixFor, rowsFor, headline,
   cliCommand, packageCliCommand, projectNameFromMetadata, metadataFiles, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, tileText, missedText, privateText, badgeMarkdown, trimProject, trimReleases,
-  fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl,
+  fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer,
 } from "../../site/check/check-logic.mjs";
 import {
   NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
@@ -683,6 +683,38 @@ test("the prefilled-editor link opens GitHub's new-file page with the workflow, 
     assert.equal(workflowEditorUrl({ owner: "o", name: "r" }, "main", missing), null, "no workflow");
     assert.equal(workflowEditorUrl(missing, "main", yaml), null, "no repo");
   }
+  // GitHub's /new/HEAD is a 404: the default branch has to be known by name.
+  assert.equal(workflowEditorUrl({ owner: "o", name: "r" }, "HEAD", yaml), null);
+  // Just under and just over the limit.
+  const at = (n) => workflowEditorUrl({ owner: "o", name: "r" }, "main", "x".repeat(n));
+  const base = at(1).length - 1;
+  assert.equal(at(8000 - base).length, 8000);
+  assert.equal(at(8001 - base), null);
+});
+
+test("the editor link's branch: the default branch for HEAD, a branch the API confirms, never a tag or a SHA", () => {
+  const repo = { owner: "octo", name: "repo" };
+  // HEAD (or no ref): the repo's own answer names its default branch.
+  for (const ref of [null, undefined, "HEAD"]) {
+    assert.equal(branchLookupUrl(repo, ref), "https://api.github.com/repos/octo/repo");
+    assert.equal(branchFromAnswer(ref, { full_name: "octo/repo", default_branch: "trunk" }), "trunk");
+    assert.equal(branchFromAnswer(ref, { full_name: "octo/repo" }), null, "no default_branch in the answer");
+    assert.equal(branchFromAnswer(ref, null), null, "the lookup failed");
+    assert.equal(branchFromAnswer(ref, { default_branch: "../other" }), null, "not a name the page would put in a path");
+  }
+  // Another ref: only a branch has refs/heads/REF, and a slash stays a path separator for the API.
+  assert.equal(branchLookupUrl(repo, "release/2.x"), "https://api.github.com/repos/octo/repo/git/ref/heads/release/2.x");
+  assert.equal(branchFromAnswer("release/2.x", { ref: "refs/heads/release/2.x", object: { type: "commit" } }), "release/2.x");
+  // A tag or a SHA: the API answers 404 (no answer), or names something else.
+  assert.equal(branchLookupUrl(repo, "v1.2.0"), "https://api.github.com/repos/octo/repo/git/ref/heads/v1.2.0");
+  assert.equal(branchFromAnswer("v1.2.0", null), null);
+  assert.equal(branchFromAnswer("v1.2.0", { ref: "refs/tags/v1.2.0" }), null);
+  assert.equal(branchFromAnswer("a1b2c3d", null), null);
+  assert.equal(branchFromAnswer("main", [{ ref: "refs/heads/main-old" }]), null, "a list of near matches isn't the branch");
+  // A tag never gets a link: no branch, no URL.
+  const yaml = workflowYaml(result, ["3.14"], ["linux-x86_64"], "9.8.7");
+  assert.equal(workflowEditorUrl(repo, branchFromAnswer("v1.2.0", null), yaml), null);
+  assert.equal(new URL(workflowEditorUrl(repo, branchFromAnswer("HEAD", { default_branch: "trunk" }), yaml)).pathname, "/octo/repo/new/trunk");
 });
 
 test("the workflow follows the CLI's smaller covered target selection", () => {

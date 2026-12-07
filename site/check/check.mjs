@@ -6,7 +6,7 @@ import {
   sortPythons, freeThreaded,
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks,
-  notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, NESTED_DEPTH,
+  notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
   NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
 } from "./check-logic.mjs";
 
@@ -696,6 +696,28 @@ function renderTable() {
   $("more").textContent = `Show all ${rows.length}`;
 }
 
+// The branch "Add it to OWNER/REPO" commits to, looked up on the GitHub API the first time the link would be shown for
+// a repo and ref (branchLookupUrl()): the default branch for a check of HEAD, else the checked ref when it's a branch.
+// null until the answer comes in (renderNext() then runs again), and for good when it's a tag or a SHA, or the lookup
+// fails: the link stays hidden and the copy button is the offer.
+const editorBranches = new Map();
+function workflowBranch(r) {
+  const ref = state.ref;
+  const url = branchLookupUrl(state.repo, ref);
+  if (!editorBranches.has(url)) {
+    editorBranches.set(url, null);
+    fetch(url, { headers: { Accept: "application/vnd.github+json" } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((answer) => branchFromAnswer(ref, answer))
+      .catch(() => null)
+      .then((branch) => {
+        editorBranches.set(url, branch);
+        if (branch && state.result === r) renderNext();
+      });
+  }
+  return editorBranches.get(url);
+}
+
 function renderNext() {
   const r = state.result;
   const h = headline(r);
@@ -718,7 +740,7 @@ function renderNext() {
     ? null : workflowYaml(r, state.pythons, state.platforms, wheelgapVersion, state.detected);
   $("workflow").hidden = workflow === null;
   $("workflow-yaml").textContent = workflow ?? "";
-  const editorUrl = workflow === null ? null : workflowEditorUrl(state.repo, state.ref || "HEAD", workflow);
+  const editorUrl = workflow === null ? null : workflowEditorUrl(state.repo, workflowBranch(r), workflow);
   const addWorkflow = $("add-workflow");
   addWorkflow.hidden = editorUrl === null;
   if (editorUrl !== null) {

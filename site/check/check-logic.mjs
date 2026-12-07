@@ -596,14 +596,32 @@ jobs:
 }
 
 // GitHub's new-file page, prefilled with the workflow: one click from a checker result opens the editor with the
-// workflow ready to commit, on the branch the check ran on (HEAD stands for the default branch). GitHub's limit is
-// around 8 KB, so a longer URL offers the copy button only.
+// workflow ready to commit, on `branch`, a branch name the GitHub API gave (branchFromAnswer()). Never HEAD: GitHub's
+// /new/HEAD is a 404, so with no branch known there's no link. GitHub's limit is around 8 KB, so a longer URL offers the
+// copy button only.
 const WORKFLOW_EDITOR_URL_LIMIT = 8000;
-export function workflowEditorUrl(repo, ref, yaml) {
-  if (!repo || !ref || !yaml) return null;
-  const url = `https://github.com/${repo.owner}/${repo.name}/new/${encodeURIComponent(ref)}?`
+export function workflowEditorUrl(repo, branch, yaml) {
+  if (!repo || !branch || branch === "HEAD" || !yaml) return null;
+  const url = `https://github.com/${repo.owner}/${repo.name}/new/${encodeURIComponent(branch)}?`
     + new URLSearchParams({ filename: ".github/workflows/wheelgap.yml", value: yaml }).toString();
   return url.length > WORKFLOW_EDITOR_URL_LIMIT ? null : url;
+}
+
+// Where the GitHub API says which branch a check of `ref` can commit to: for HEAD (or no ref), the repo itself, whose
+// default_branch it is; for any other ref, refs/heads/REF, which only a branch has (a tag or a commit SHA is a 404).
+export function branchLookupUrl(repo, ref) {
+  const api = `https://api.github.com/repos/${repo.owner}/${repo.name}`;
+  if (!ref || ref === "HEAD") return api;
+  return `${api}/git/ref/heads/${ref.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+// The branch name in branchLookupUrl()'s answer (null for none: a failed lookup, a tag or a SHA).
+export function branchFromAnswer(ref, answer) {
+  if (!ref || ref === "HEAD") {
+    const branch = answer?.default_branch;
+    return typeof branch === "string" && validRef(branch) ? branch : null;
+  }
+  return answer?.ref === `refs/heads/${ref}` ? ref : null;
 }
 
 const PACKAGE_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
