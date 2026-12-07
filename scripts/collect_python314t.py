@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import os
 import subprocess
 from datetime import date
@@ -26,6 +27,138 @@ TARGETS = {
     "win-amd64": "x86_64-pc-windows-msvc",
 }
 
+def pip_platforms(target: str) -> list[str]:
+    """All compatible wheel platform tags for the target."""
+    if target == "linux-x86_64":
+        return [
+            *(f"manylinux_2_{n}_x86_64" for n in range(39, 4, -1)),
+            "manylinux2014_x86_64",
+            "manylinux2010_x86_64",
+            "manylinux1_x86_64",
+        ]
+
+    if target == "macos-arm64":
+        tags = [
+            f"macosx_{major}_0_{arch}"
+            for major in range(14, 10, -1)
+            for arch in ("arm64", "universal2")
+        ]
+        tags.extend(
+            f"macosx_10_{minor}_universal2"
+            for minor in range(16, 3, -1)
+        )
+        return tags
+
+    if target == "win-amd64":
+        return ["win_amd64"]
+
+    raise ValueError(f"unsupported target: {target}")
+
+def pip_download_command(
+    spec: str,
+    target: str,
+    destination: Path,
+    python_version: str,
+    pip_python: str = "python",
+) -> list[str]:
+    """Construct an independent, wheel-only cp314t check."""
+    command = [
+        pip_python,
+        "-m", "pip", "download", spec,
+        "--no-deps",
+        "--only-binary=:all:",
+        "--python-version", python_version,
+        "--implementation", "cp",
+        "--abi", "cp314t",
+    ]
+
+    for platform in pip_platforms(target):
+        command.extend(["--platform", platform])
+
+    command.extend([
+        "--index-url", "https://pypi.org/simple",
+        "--dest", str(destination),
+    ])
+
+    return command
+
+def classify_pip(returncode: int, output: str) -> str:
+    """Distinguish a pip wheel match, no-match, and execution error."""
+    if returncode == 0:
+        return "wheel"
+
+    infrastructure_errors = (
+        "WARNING: Retrying",
+        "Could not fetch URL",
+        "Temporary failure in name resolution",
+        "ConnectionError",
+        "ReadTimeoutError",
+        "SSLError",
+    )
+
+    if any(message in output for message in infrastructure_errors):
+        return "error"
+
+    if "No matching distribution found for" in output:
+        return "no-match"
+
+    return "error"
+
+
+def pip_probe(
+    spec: str,
+    target: str,
+    python_version: str,
+    out: Path,
+) -> dict:
+    """Check a package directly with pip and preserve the evidence."""
+    destination = out / f"pip-{target}-wheels"
+    destination.mkdir(parents=True, exist_ok=True)
+
+    for wheel in destination.glob("*.whl"):
+        wheel.unlink()
+
+    log = out / f"pip-{target}.log"
+    command = pip_download_command(
+        spec,
+        target,
+        destination,
+        python_version,
+        pip_python=sys.executable,
+    )
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log.write_text(str(error) + "\n", encoding="utf-8")
+        return {
+            "status": "error",
+            "command": command,
+            "log": log.name,
+            "wheels": [],
+        }
+
+    output = result.stdout + "\n" + result.stderr
+    log.write_text(output, encoding="utf-8")
+
+    status = classify_pip(result.returncode, output)
+    wheels = sorted(wheel.name for wheel in destination.glob("*.whl"))
+
+    if status == "wheel" and not wheels:
+        status = "error"
+
+    return {
+        "status": status,
+        "command": command,
+        "log": log.name,
+        "wheels": wheels,
+    }
 
 def compile_command(
     requirements: Path,
@@ -100,8 +233,19 @@ def probe(
     }
 
 
+
 def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
     """Collect resolution evidence for one pinned package specification."""
+    regular_info = interpreter_info(regular)
+    threaded_info = interpreter_info(threaded)
+    validate_interpreters(regular_info, threaded_info)
+
+    python_version = (
+        f"{threaded_info['version'][0]}."
+        f"{threaded_info['version'][1]}."
+        f"{threaded_info['micro']}"
+    )
+
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
@@ -115,6 +259,10 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
             "regular": str(regular),
             "threaded": str(threaded),
         },
+        "interpreter_details": {
+            "regular": regular_info,
+            "threaded": threaded_info,
+        },
         "targets": {},
     }
 
@@ -127,10 +275,17 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
             and threaded_result["status"] == "no-solution"
         )
 
+        direct_pip = (
+            pip_probe(spec, target, python_version, out)
+            if candidate
+            else None
+        )
+
         data["targets"][target] = {
             "regular": regular_result,
             "threaded": threaded_result,
             "blocker_candidate": candidate,
+            "direct_pip": direct_pip,
         }
 
         print(
@@ -146,6 +301,29 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
 
     return data
 
+
+def interpreter_info(interpreter: Path) -> dict:
+    """Inspect the actual Python interpreter and record its ABI."""
+    probe_code = (
+        "import json, sys, sysconfig; "
+        "print(json.dumps({"
+        "'implementation': sys.implementation.name, "
+        "'version': list(sys.version_info[:2]), "
+        "'micro': sys.version_info.micro, "
+        "'abiflags': sys.abiflags, "
+        "'gil_disabled': bool(sysconfig.get_config_var('Py_GIL_DISABLED'))"
+        "}))"
+    )
+
+    result = subprocess.run(
+        [str(interpreter), "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+
+    return json.loads(result.stdout)
 
 def validate_interpreters(regular: dict, threaded: dict) -> None:
     """Require GIL-enabled CPython 3.14 and free-threaded CPython 3.14t."""
@@ -184,7 +362,12 @@ def main() -> int:
         for variant in ("regular", "threaded")
     ):
         return 2
-
+    if any(
+        result["direct_pip"] is not None
+        and result["direct_pip"]["status"] == "error"
+        for result in data["targets"].values()
+    ):
+        return 2
     return 0
 
 

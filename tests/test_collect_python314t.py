@@ -75,3 +75,94 @@ def test_interpreter_validation_accepts_correct_abis():
 def test_interpreter_validation_rejects_wrong_configuration(regular, threaded):
     with pytest.raises(ValueError):
         collector.validate_interpreters(regular, threaded)
+
+
+
+def test_pip_platforms_include_older_compatible_tags():
+    linux = collector.pip_platforms("linux-x86_64")
+    macos = collector.pip_platforms("macos-arm64")
+    windows = collector.pip_platforms("win-amd64")
+
+    assert linux[0] == "manylinux_2_39_x86_64"
+    assert "manylinux_2_17_x86_64" in linux
+    assert "manylinux2014_x86_64" in linux
+
+    assert len(macos) == 21
+    assert "macosx_14_0_arm64" in macos
+    assert "macosx_11_0_universal2" in macos
+    assert "macosx_10_4_universal2" in macos
+
+    assert windows == ["win_amd64"]
+
+
+def test_pip_command_targets_cp314t_without_dependencies():
+    command = collector.pip_download_command(
+        "tensorflow==2.22.0",
+        "linux-x86_64",
+        Path("/tmp/wheels"),
+        "3.14.10",
+    )
+
+    assert command[:4] == [
+        "python", "-m", "pip", "download"
+    ]
+    assert "tensorflow==2.22.0" in command
+    assert "--no-deps" in command
+    assert "--only-binary=:all:" in command
+
+    assert command[command.index("--abi") + 1] == "cp314t"
+    assert command[command.index("--python-version") + 1] == "3.14.10"
+
+    assert command.count("--platform") > 1
+    assert "--dest" in command
+
+def test_pip_classification_distinguishes_no_match_from_errors():
+    assert collector.classify_pip(0, "Saved package.whl") == "wheel"
+
+    assert collector.classify_pip(
+        1,
+        "ERROR: No matching distribution found for tensorflow==2.22.0",
+    ) == "no-match"
+
+    assert collector.classify_pip(
+        1,
+        "WARNING: Retrying after connection failure\n"
+        "ERROR: No matching distribution found for tensorflow==2.22.0",
+    ) == "error"
+
+    assert collector.classify_pip(
+        2, "No module named pip"
+    ) == "error"
+
+
+def test_pip_probe_preserves_no_match_evidence(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+
+    def fake_run(command, **kwargs):
+        assert command[command.index("--abi") + 1] == "cp314t"
+        assert command[command.index("--python-version") + 1] == "3.14.10"
+        assert command[command.index("--platform") + 1] == "win_amd64"
+
+        return CompletedProcess(
+            command,
+            1,
+            stdout="",
+            stderr=(
+                "ERROR: No matching distribution found "
+                "for tensorflow==2.22.0"
+            ),
+        )
+
+    monkeypatch.setattr(collector.subprocess, "run", fake_run)
+
+    result = collector.pip_probe(
+        "tensorflow==2.22.0",
+        "win-amd64",
+        "3.14.10",
+        tmp_path,
+    )
+
+    assert result["status"] == "no-match"
+    assert result["wheels"] == []
+    assert result["command"]
+    assert (tmp_path / result["log"]).is_file()
