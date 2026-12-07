@@ -1,6 +1,7 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
-pages, and for each project's page under python-3.15/p/, from the same data and the same functions as the pages (each
-page module's card(), and build_python315_page.project_card()), so a card's numbers are the page's.
+pages, for each project's page under python-3.15/p/, and for the top 500 package pages (p/NAME/), from the same data
+and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
+numbers are the page's.
 
     # The publish workflow's cards job: draw each card. Needs Pillow and the DejaVu fonts (the runner's
     # fonts-dejavu-core, or --fonts DIR with DejaVuSans.ttf, DejaVuSans-Bold.ttf, DejaVuSansMono.ttf and
@@ -39,6 +40,7 @@ else:
     import build_windows_arm
 
 WIDTH, HEIGHT = 1280, 640
+TOP_PACKAGES = 500  # the package pages that get their own card, by downloads (more would bloat the publish artifact)
 MAX_PNG = 1_000_000  # bytes; a card is about 60 KB
 MAX_JSON = 200_000
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")  # Ubuntu's fonts-dejavu-core, on GitHub's ubuntu runners
@@ -90,6 +92,25 @@ def cards(
                 continue
             page = build_python315_page.project_url(project).removeprefix(build_python315_page.BASE).strip("/")
             makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
+    if coverage is not None:  # each package page's own card, for the top 500 by downloads (build_pages.py)
+        # Imported here: build_pages doesn't import this module.
+        if __package__:
+            from . import build_pages
+        else:
+            import build_pages
+        try:
+            scan = json.loads(coverage.read_text(encoding="utf-8"))
+            python = build_pages.newest_non_free_threaded(scan["targets"])
+        except (OSError, ValueError, SystemExit, TypeError, KeyError, AttributeError) as error:
+            print(f"::warning::share_cards: no package cards ({error})")
+            scan = None
+        if scan is not None:
+            top = sorted((p for p in scan["packages"] if p["rank"] <= TOP_PACKAGES), key=lambda p: p["rank"])
+            for p in top:
+                if p.get("error"):
+                    continue  # no answer to put on a card
+                page = f"p/{build_pages.canonical(p['name'])}"
+                makers[page] = lambda p=p: build_pages.package_card(p, scan, python)
     out: dict[str, dict | str] = {}
     for page, make in makers.items():
         try:

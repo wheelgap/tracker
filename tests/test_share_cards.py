@@ -506,6 +506,24 @@ class DrawingTests(unittest.TestCase):
         image, _ = share_cards.draw(card, FONTS)
         self.assertEqual(image.size, (1280, 640))
 
+    def test_a_package_card_draws_and_installs_beside_its_page(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = share_cards.cards(*DATA, None, ROOT / "data" / "coverage.json")
+        card = found["p/numpy"]
+        image, drawn = share_cards.draw(card, FONTS)
+        self.assertEqual((image.size, image.mode), ((1280, 640), "RGB"))
+        text = " ".join(" ".join(drawn).split())
+        self.assertIn("numpy has Python 3.15 wheels on all 8 platforms", text)
+        self.assertIn("PYTHON 3.15", drawn)
+        self.assert_fits(card)  # the headline, the version line and the address stay inside the card
+        with tempfile.TemporaryDirectory() as temp:
+            out, site = Path(temp) / "cards", Path(temp) / "_site"
+            share_cards.write(out, card, FONTS)
+            with contextlib.redirect_stdout(io.StringIO()):
+                done = share_cards.install(out, site, {"p/numpy": card})
+            self.assertEqual(done, ["p/numpy"])
+            self.assertEqual(share_cards.png_size((site / "p" / "numpy" / "og.png").read_bytes()), (1280, 640))
+
     def laid_out(self, card):
         """The texts drawn for a card and where: the wordmark's two, the address, then the rest."""
         canvas = share_cards.Canvas(FONTS)

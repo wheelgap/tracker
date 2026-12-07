@@ -140,6 +140,74 @@ def newest_non_free_threaded(targets: list[dict]) -> str:
     return max(pys, key=python_key)
 
 
+def native_columns(scan: dict, python: str) -> dict[str, int]:
+    """The native (non-Pyodide) platforms' result indexes for a Python, in PLATFORM_NAMES order: the platforms
+    the badge counts (build_badges.py)."""
+    index = {(t["python"], t["platform"]): i for i, t in enumerate(scan["targets"])}
+    return {pl: index[(python, pl)] for pl in PLATFORM_NAMES if pl != "pyodide" and (python, pl) in index}
+
+
+def _missing_names(names: list[str]) -> str:
+    """Platform display names, shortened with an ellipsis past three (the title names the first few, not all eight)."""
+    if len(names) > 3:
+        return f"{', '.join(names[:3])}, …"
+    return join_names(names)
+
+
+def answer_title(package: dict, columns: dict[str, int], python: str) -> str:
+    """The package page's title: the newest Python's answer first, so it matches what people search for ("does
+    numpy have Python 3.15 wheels?"). The numbers are the badge's (build_badges.py): wheels on the native platforms
+    it counts, so the title, the description and the badge never disagree."""
+    name = package["name"]
+    if package.get("error"):
+        return (
+            f"Does {name} have Python {python} wheels? "
+            "Unknown: the latest scan couldn't look this package up on PyPI"
+        )
+    total = len(columns)
+    wheel = sum(1 for i in columns.values() if package["results"][i] in build_badges.INSTALLABLE)
+    if wheel == total:
+        return f"Does {name} have Python {python} wheels? Yes, on all {total} platforms"
+    missing = [
+        PLATFORM_NAMES[pl] for pl, i in columns.items() if package["results"][i] not in build_badges.INSTALLABLE
+    ]
+    if wheel == 0:
+        return f"Does {name} have Python {python} wheels? No, on 0 of {total}: not {_missing_names(missing)}"
+    return f"Does {name} have Python {python} wheels? On {wheel} of {total}: not {_missing_names(missing)}"
+
+
+def package_card(package: dict, scan: dict, python: str) -> dict | None:
+    """The package page's link preview card (build_platform_pages.share_card()): the Python 3.15 project cards'
+    layout (#327): "PYTHON 3.15", "<name> has Python 3.15 wheels on all 8 platforms" or "... on 5 of 8", plus a
+    line naming what's missing. None for a package the scan couldn't look up: no answer to put on a card."""
+    if package.get("error"):
+        return None
+    # Imported here: build_platform_pages imports this module.
+    if __package__:
+        from . import build_platform_pages
+    else:
+        import build_platform_pages
+
+    name = package["name"]
+    columns = native_columns(scan, python)
+    total = len(columns)
+    wheel = sum(1 for i in columns.values() if package["results"][i] in build_badges.INSTALLABLE)
+    missing = [
+        PLATFORM_NAMES[pl] for pl, i in columns.items() if package["results"][i] not in build_badges.INSTALLABLE
+    ]
+    if wheel == total:
+        headline = f"{name} has Python {python} wheels on all {total} platforms"
+        version = f" {package['version']}" if package.get("version") else ""
+        lines = [f"{name}{version} · #{package['rank']} by downloads"]
+    else:
+        headline = f"{name} has Python {python} wheels on {wheel} of {total}"
+        lines = [f"Not yet on {_missing_names(missing)}"]
+    colour = "linux_aarch64" if wheel == total else "freethreaded"
+    return build_platform_pages.share_card(
+        f"{BASE_URL}p/{canonical(name)}/", f"Python {python}", headline, lines, colour, emphasis=name,
+    )  # fmt: skip
+
+
 def join_names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
@@ -727,6 +795,7 @@ def page(
     gap_wheels: dict[tuple[str, str, str], str] | None = None,
     dropped: list[int] | None = None,
     python315_blockers: dict[str, list[dict]] | None = None,
+    card: dict | None = None,
 ) -> str:
     """The package's page. notes are its notes from notes/ (stale ones are left out here);
     note_file says whether notes/<name>.toml exists, so "Add a note" opens the editor instead.
@@ -737,7 +806,9 @@ def page(
     gap_wheels maps (canonical name, version, target) to each available wheel's status (read_gap_wheels).
     dropped, when given, collects how many malformed `way_out` and `install` entries the page left out.
     python315_blockers maps each package that really blocks a project on Python 3.15 (no release with the wheel) to
-    the projects it blocks, most-starred first (load_python315_blockers)."""
+    the projects it blocks, most-starred first (load_python315_blockers). card is the package's own link preview
+    card (package_card), when share_cards.py installed one drawn from this data; otherwise the page uses the site's
+    og.png."""
     found = found or {}
     bundled = pyodide_locks.bundled(package, scan["targets"], found)
     way_out, bad = clean_way_out(package.get("way_out", {}))
@@ -753,7 +824,7 @@ def page(
     platforms = [pl for pl in PLATFORM_NAMES if any(t["platform"] == pl for t in targets)]
     index = {(t["python"], t["platform"]): i for i, t in enumerate(targets)}
     # The native platforms, like the badge (the install-led description counts only the platforms it checked).
-    columns = {pl: index[(python, pl)] for pl in platforms if pl != "pyodide" and (python, pl) in index}
+    columns = native_columns(scan, python)
     e = html.escape
     name, version = package["name"], package["version"] or ""
     current_builds = [r for r in (builds or []) if version and r.get("version") == version]
@@ -770,10 +841,16 @@ def page(
     )
     url = f"{BASE_URL}p/{canonical(name)}/"
     summary = describe(package, columns, python, targets)
+    # The title, the description and the og:title all lead with the newest Python's answer (#331): what people
+    # search for. The heading underneath keeps the error people paste into a search box ("Failed building wheel
+    # for ..."), and the FAQ answers it.
+    title = answer_title(package, columns, python)
+    summary = f"{title}. {summary}"
     # A package that builds from source somewhere is searched for by its error, not by "wheel coverage": people (and
-    # their coding agents) paste "Failed building wheel for NAME" into a search box.
+    # their coding agents) paste "Failed building wheel for NAME" into a search box. The heading keeps that error;
+    # only the title leads with the 3.15 answer.
     # Only regular Pythons on native platforms count. Not Pyodide: nobody's pip builds there. Not free-threaded: a gap
-    # only on 3.14t would title the page with an error the summary under it (regular Python) says nobody gets.
+    # only on 3.14t would head the page with an error the summary under it (regular Python) says nobody gets.
     cells = (
         []
         if package.get("error")
@@ -785,13 +862,10 @@ def page(
     )
     builds = any(r == "source" for _, _, r in cells)
     if builds:
-        title = f"Failed building wheel for {name}? Where pip builds it from source, and the fix"
         heading = f"Failed building wheel for {name}?"
     elif cells:  # no sdist either: pip never builds it
-        title = f"No matching distribution found for {name}? Where pip can't install it, and the fix"
         heading = f"No matching distribution found for {name}?"
     else:
-        title = f"{name} wheel coverage: Linux, Alpine, macOS, Windows, ARM, Pyodide"
         heading = f"{name} wheel coverage"
     answer = faq = ""
     if cells:
@@ -918,15 +992,7 @@ def page(
   <meta http-equiv="Content-Security-Policy" content="{CSP}">
   <title>{e(title)}</title>
   <meta name="description" content="{e(summary)}">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="{e(title)}">
-  <meta property="og:description" content="{e(summary)}">
-  <meta property="og:url" content="{e(url)}">
-  <meta property="og:image" content="{e(BASE_URL)}og.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="wheelgap tracker: wheel coverage for the 5,000 most downloaded PyPI packages, across 42 platforms and Pythons.">
-  <meta name="twitter:card" content="summary_large_image">
+{build_campaigns.og_tags(title, summary, url, card)}
   <link rel="canonical" href="{e(url)}">
 {build_campaigns.stylesheets("../../")}
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
@@ -1049,6 +1115,8 @@ def build(
             gap_wheels=gap_wheels,
             dropped=dropped,
             python315_blockers=python315_blockers,
+            # The page names its own card only if share_cards.py installed one drawn from this data.
+            card=package_card(p, scan, python) if (out / "og.png").is_file() else None,
         )
         (out / "index.html").write_text(text, encoding="utf-8")
     if dropped:

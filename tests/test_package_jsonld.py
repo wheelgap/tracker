@@ -76,8 +76,8 @@ def test_open_graph_and_twitter_card_tags():
         return match.group(1)
 
     assert meta("property", "og:type") == "website"
-    # The fixture builds from source on one platform, so the title is the error people search for.
-    assert meta("property", "og:title") == "Failed building wheel for numpy? Where pip builds it from source, and the fix"
+    # The title leads with the newest Python's answer (#331), not the error: the error stays in the heading.
+    assert meta("property", "og:title") == "Does numpy have Python 3.13 wheels? On 1 of 2: not Alpine ARM64"
     assert meta("property", "og:url") == "https://wheelgap.github.io/tracker/p/numpy/"
     assert meta("property", "og:image") == "https://wheelgap.github.io/tracker/og.png"
     assert meta("property", "og:image:width") == "1280"
