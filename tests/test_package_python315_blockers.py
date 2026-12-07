@@ -165,3 +165,28 @@ def test_build_writes_the_blocker_line(tmp_path):
     assert "On <a href=\"../../python-3.15/\">Python 3.15</a> it blocks 1 of GitHub's most-starred Python projects:" in page
     assert '<a href="../../python-3.15/p/a/one/">One</a>' in page
     assert "it blocks" not in (site / "p" / "requests" / "index.html").read_text(encoding="utf-8")
+
+
+def test_release_blockers_are_not_listed_on_package_pages(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    site = tmp_path / "site"
+    packages = [make_package(name, statuses=["missing", "wheel", "wheel"])
+                for name in ("my-project", "needs-release", "real-blocker")]
+    project = make_project("a/my-project", 100, "My Project", [
+        make_blocker("My_Project"),
+        {**make_blocker("needs-release"), "requires_python": "<3.15"},
+        make_blocker("real-blocker"),
+    ])
+    project["install"] = "pip install My_Project==1.0"
+    (data_dir / "coverage.json").write_text(json.dumps(make_scan(packages)), encoding="utf-8")
+    (data_dir / "python-3.15-projects.json").write_text(
+        json.dumps(make_data([project])), encoding="utf-8")
+    assert build_pages.build(data_dir / "coverage.json", site, notes_dir=None, builds_path=None) == 3
+
+    def page_for(name):
+        return (site / "p" / name / "index.html").read_text(encoding="utf-8")
+
+    assert "it blocks" not in page_for("my-project")
+    assert "it blocks" not in page_for("needs-release")
+    assert 'projects: <a href="../../python-3.15/p/a/my-project/">My Project</a>' in page_for("real-blocker")

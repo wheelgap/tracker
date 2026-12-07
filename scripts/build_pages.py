@@ -728,9 +728,9 @@ def read_gap_wheels(path: Path | None, status_path: Path | None = None) -> dict[
 
 def load_python315_blockers(path: Path) -> dict[str, list[dict]]:
     """Map each package that really blocks a project in the Python 3.15 data to the projects it blocks, most-starred
-    first. A blocker with `fixed_in` is left out: a newer release of it has the wheel and the project's pin is what's
-    in the way, so its page shouldn't say the package blocks anything. A missing file, an unreadable one, or one that
-    fails build_python315_page.check() reads as no blockers, so the package pages still build."""
+    first. Use the same wheel-blocker classification as the most-wanted ranking, excluding version pins and
+    projects waiting on a new release. A missing, unreadable or invalid file reads as no blockers, so the package
+    pages still build."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -745,7 +745,9 @@ def load_python315_blockers(path: Path) -> dict[str, list[dict]]:
     for project in data["projects"]:
         if False not in project["py315"].values():  # installs from wheels on every target checked
             continue
-        for name in {canonical(b["package"]) for b in project["blockers"] if b["fixed_in"] is None}:
+        names = {canonical(b["package"]) for b in project["blockers"]
+                 if build_python315_page.blocker_kind(project, b) == "wheel"}
+        for name in names:
             blockers.setdefault(name, []).append(project)
     for projects in blockers.values():
         projects.sort(key=lambda project: project["stars"], reverse=True)
