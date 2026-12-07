@@ -92,6 +92,7 @@
 .py-card-img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
 .card-actions { margin-bottom: 0; }
 .py-card a.action { color: var(--text); text-decoration: none; }
+#workflow a.action { color: var(--text); text-decoration: none; }
 #card-check { margin-top: 10px; }
 @media (max-width: 640px) {
   .py-card-body { grid-template-columns: minmax(0, 1fr); }

@@ -761,6 +761,7 @@ test("the workflow panel renders and copies the checked release, and clears stal
   assert.match(section[1], /Save this as <code>\.github\/workflows\/wheelgap\.yml<\/code>/);
   assert.match(section[1], /<pre><code id="workflow-yaml"><\/code><\/pre>/);
   assert.match(section[1], /<button type="button" class="action" id="copy-workflow">Copy workflow<\/button>/);
+  assert.match(section[1], /<a class="action" id="add-workflow" href="" target="_blank" rel="noopener" hidden>Add it to OWNER\/REPO<\/a>/);
 
   const source = read("check.mjs");
   const functions = ["notCheckedCount", "renderNext", "hideResultSections", "render", "copy"].map((name) => {
@@ -811,6 +812,13 @@ test("the workflow panel renders and copies the checked release, and clears stal
   assert.equal($("workflow").hidden, false);
   const yaml = checkLogic.workflowYaml(state.result, state.pythons, state.platforms, version);
   assert.equal($("workflow-yaml").textContent, yaml);
+  const add = $("add-workflow");
+  assert.equal(add.hidden, false);
+  assert.equal(add.textContent, "Add it to o/r");
+  const editor = new URL(add.href);
+  assert.equal(editor.origin + editor.pathname, "https://github.com/o/r/new/HEAD");
+  assert.equal(editor.searchParams.get("filename"), ".github/workflows/wheelgap.yml");
+  assert.equal(editor.searchParams.get("value"), yaml);
   const button = $("copy-workflow");
   button.textContent = "Copy workflow";
   await button.onclick({ currentTarget: button });
@@ -822,20 +830,22 @@ test("the workflow panel renders and copies the checked release, and clears stal
   const unavailable = [];
   state.result.lockfile = "my app/uv.lock";
   renderNext();
-  unavailable.push({ reason: "space in path", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent });
+  unavailable.push({ reason: "space in path", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent, add: $("add-workflow").hidden });
   assert.equal($("cli").textContent, checkLogic.cliCommand(state.result, state.pythons, state.platforms));
   state.result.lockfile = "uv.lock";
   onWorkerMessage({ data: { type: "ready", wheelgap: null } });
   renderNext();
-  unavailable.push({ reason: "version not available", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent });
+  unavailable.push({ reason: "version not available", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent, add: $("add-workflow").hidden });
   assert.deepEqual(unavailable, [
-    { reason: "space in path", hidden: true, text: "" },
-    { reason: "version not available", hidden: true, text: "" },
+    { reason: "space in path", hidden: true, text: "", add: true },
+    { reason: "version not available", hidden: true, text: "", add: true },
   ]);
   onWorkerMessage({ data: { type: "ready", wheelgap: version } });
   renderNext();
   assert.equal($("workflow").hidden, false);
   assert.equal($("workflow-yaml").textContent, yaml);
+  assert.equal($("add-workflow").hidden, false);
+  assert.equal($("add-workflow").textContent, "Add it to o/r");
 
   for (const [lockfile, flags] of [
     ["requirements.txt", { includes: true, config_index_url: false }],
@@ -926,14 +936,14 @@ test("a clean verdict offers the README badge in the verdict card and hides it f
     };
     const fns = new Function(
       "$", "state", "el", "headline", "verdictText", "nextSection", "nextSteps", "sortPythons", "missedText", "cliCommand", "badgeMarkdown",
-      "pickLockfile", "autoPick", "privatePyprojectReason", "privateText", "shareText", "copy", "location", "targetOutsideLock", "environmentsText", "workflowYaml", "wheelgapVersion", "directOnly",
+      "pickLockfile", "autoPick", "privatePyprojectReason", "privateText", "shareText", "copy", "location", "targetOutsideLock", "environmentsText", "workflowYaml", "workflowEditorUrl", "wheelgapVersion", "directOnly",
       `${nc[0]}\n${rv[0]}\n${rn[0]}\n${countedSrc[0]}\n${shareSrc[0]}\nreturn { renderVerdict, renderNext };`,
     )(
       element, state, () => ({}), checkLogic.headline, checkLogic.verdictText, checkLogic.nextSection, checkLogic.nextSteps, checkLogic.sortPythons,
       checkLogic.missedText, checkLogic.cliCommand, checkLogic.badgeMarkdown, checkLogic.pickLockfile, checkLogic.autoPick,
       checkLogic.privatePyprojectReason, checkLogic.privateText, checkLogic.shareText,
       (button, text) => { button.copiedText = text; }, { href: "https://wheelgap.github.io/tracker/check/?repo=o/r" },
-      checkLogic.targetOutsideLock, checkLogic.environmentsText, checkLogic.workflowYaml, "9.8.7", checkLogic.directOnly,
+      checkLogic.targetOutsideLock, checkLogic.environmentsText, checkLogic.workflowYaml, checkLogic.workflowEditorUrl, "9.8.7", checkLogic.directOnly,
     );
     fns.renderVerdict();
     fns.renderNext();

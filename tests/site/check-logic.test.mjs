@@ -5,7 +5,7 @@ import {
   PLATFORMS, PYTHONS, ARM_PLATFORMS, parseRepo, inputHint, rawUrl, pickLockfile, autoPick, isSideFile, pickRequestedFile, isReadableFile, fileKind, toQuery, fromQuery, presetFromQuery, namedPresetFromQuery, withPreset, sortPythons, freeThreaded, fixFor, rowsFor, headline,
   cliCommand, packageCliCommand, projectNameFromMetadata, metadataFiles, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, tileText, missedText, privateText, badgeMarkdown, trimProject, trimReleases,
-  fixLinks, validIssuesUrl, nextSection, workflowYaml,
+  fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl,
 } from "../../site/check/check-logic.mjs";
 import {
   NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
@@ -665,6 +665,24 @@ jobs:
 `);
   assert.equal(JSON.parse(yaml.match(/^          args: (.*)$/m)[1]), cliCommand(result, pythons, platforms).slice("uvx wheelgap ".length));
   assert.match(workflowYaml(result, pythons, platforms, "9.8.8"), /uses: wheelgap\/wheelgap@v9\.8\.8\n/);
+});
+
+test("the prefilled-editor link opens GitHub's new-file page with the workflow, and falls back past 8 KB", () => {
+  const yaml = workflowYaml(result, ["3.14"], ["linux-x86_64"], "9.8.7");
+  const url = workflowEditorUrl({ owner: "octo", name: "repo" }, "main", yaml);
+  const parsed = new URL(url);
+  assert.equal(parsed.origin + parsed.pathname, "https://github.com/octo/repo/new/main");
+  assert.equal(parsed.searchParams.get("filename"), ".github/workflows/wheelgap.yml");
+  assert.equal(parsed.searchParams.get("value"), yaml);
+  // A branch with a slash stays one segment of the path.
+  assert.match(workflowEditorUrl({ owner: "o", name: "r" }, "feature/x", yaml), /\/new\/feature%2Fx\?/);
+  // Past GitHub's ~8 KB limit the copy button is the only offer.
+  assert.equal(workflowEditorUrl({ owner: "o", name: "r" }, "main", yaml + "x".repeat(8000)), null);
+  for (const missing of [null, undefined]) {
+    assert.equal(workflowEditorUrl({ owner: "o", name: "r" }, missing, yaml), null, "no branch");
+    assert.equal(workflowEditorUrl({ owner: "o", name: "r" }, "main", missing), null, "no workflow");
+    assert.equal(workflowEditorUrl(missing, "main", yaml), null, "no repo");
+  }
 });
 
 test("the workflow follows the CLI's smaller covered target selection", () => {

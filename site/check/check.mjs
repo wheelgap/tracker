@@ -6,7 +6,7 @@ import {
   sortPythons, freeThreaded,
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks,
-  notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, NESTED_DEPTH,
+  notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, NESTED_DEPTH,
   NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
 } from "./check-logic.mjs";
 
@@ -718,6 +718,13 @@ function renderNext() {
     ? null : workflowYaml(r, state.pythons, state.platforms, wheelgapVersion, state.detected);
   $("workflow").hidden = workflow === null;
   $("workflow-yaml").textContent = workflow ?? "";
+  const editorUrl = workflow === null ? null : workflowEditorUrl(state.repo, state.ref || "HEAD", workflow);
+  const addWorkflow = $("add-workflow");
+  addWorkflow.hidden = editorUrl === null;
+  if (editorUrl !== null) {
+    addWorkflow.href = editorUrl;
+    addWorkflow.textContent = `Add it to ${state.repo.owner}/${state.repo.name}`;
+  }
   const caveats = [
     "A wheel on PyPI means pip and uv install it without compiling; it doesn't test that the package works there.",
     r.looked_up

@@ -595,6 +595,17 @@ jobs:
 `;
 }
 
+// GitHub's new-file page, prefilled with the workflow: one click from a checker result opens the editor with the
+// workflow ready to commit, on the branch the check ran on (HEAD stands for the default branch). GitHub's limit is
+// around 8 KB, so a longer URL offers the copy button only.
+const WORKFLOW_EDITOR_URL_LIMIT = 8000;
+export function workflowEditorUrl(repo, ref, yaml) {
+  if (!repo || !ref || !yaml) return null;
+  const url = `https://github.com/${repo.owner}/${repo.name}/new/${encodeURIComponent(ref)}?`
+    + new URLSearchParams({ filename: ".github/workflows/wheelgap.yml", value: yaml }).toString();
+  return url.length > WORKFLOW_EDITOR_URL_LIMIT ? null : url;
+}
+
 const PACKAGE_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 
 // Read the published PyPI package name from a root setup.cfg ([metadata] name) or pyproject.toml ([project] name).
