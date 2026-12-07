@@ -1,8 +1,11 @@
 """Tests for the Python 3.15 blocker line on package pages (scripts/build_pages.py, #315)."""
 
 import json
+from pathlib import Path
 
 from scripts import build_pages
+
+ROOT = Path(__file__).resolve().parent.parent
 
 TARGETS = [
     {"label": "3.14 win-amd64", "python": "3.14", "platform": "win-amd64"},
@@ -32,8 +35,8 @@ def make_scan(packages):
     }
 
 
-def make_blocker(package, targets=("linux-x86_64",)):
-    return {"package": package, "version": "1.0", "fixed_in": None,
+def make_blocker(package, targets=("linux-x86_64",), fixed_in=None):
+    return {"package": package, "version": "1.0", "fixed_in": fixed_in,
             "has_sdist": True, "targets": list(targets)}
 
 
@@ -70,6 +73,49 @@ def test_load_python315_blockers(tmp_path):
     assert [p["repo"] for p in blockers["pyyaml"]] == ["b/two", "c/three"]
 
 
+def test_a_blocker_with_a_release_that_has_the_wheel_blocks_nothing(tmp_path):
+    # PyYAML 6.0.4 has the wheel: the projects' pins are in the way, not PyYAML, so its page names none of them.
+    path = tmp_path / "python-3.15-projects.json"
+    path.write_text(json.dumps(make_data([
+        make_project("a/one", 100, "One", [make_blocker("onnxruntime"), make_blocker("PyYAML", fixed_in="6.0.4")]),
+        make_project("b/two", 50, "Two", [make_blocker("PyYAML", fixed_in="6.0.4")]),
+    ])), encoding="utf-8")
+    blockers = build_pages.load_python315_blockers(path)
+    assert set(blockers) == {"onnxruntime"}
+    assert [p["repo"] for p in blockers["onnxruntime"]] == ["a/one"]
+
+
+def test_the_committed_data_names_onnxruntime_and_not_pyyaml():
+    blockers = build_pages.load_python315_blockers(ROOT / "data" / "python-3.15-projects.json")
+    assert "pyyaml" not in blockers  # every PyYAML blocker has a release with the wheel (fixed_in)
+    onnx = [p["repo"] for p in blockers["onnxruntime"]]
+    assert len(onnx) >= 5 and "microsoft/graphrag" in onnx
+    stars = [p["stars"] for p in blockers["onnxruntime"]]
+    assert stars == sorted(stars, reverse=True)
+    package = make_package("onnxruntime", statuses=["missing", "wheel", "wheel"])
+    html = build_pages.page(package, make_scan([package]), "3.14", python315_blockers=blockers)
+    assert f"it blocks {len(onnx)} of GitHub's most-starred Python projects: " in html
+    pyyaml = make_package("PyYAML")
+    assert "it blocks" not in build_pages.page(pyyaml, make_scan([pyyaml]), "3.14", python315_blockers=blockers)
+
+
+def test_the_line_joins_the_names_with_and():
+    projects = [make_project(f"o/p{i}", 300 - i, f"P{i}", [make_blocker("x")]) for i in range(3)]
+    package = make_package("x", statuses=["missing", "wheel", "wheel"])
+    html = build_pages.page(package, make_scan([package]), "3.14", python315_blockers={"x": projects})
+    assert ('projects: <a href="../../python-3.15/p/o/p0/">P0</a>, <a href="../../python-3.15/p/o/p1/">P1</a> and '
+            '<a href="../../python-3.15/p/o/p2/">P2</a>.</p>') in html
+    html = build_pages.page(package, make_scan([package]), "3.14", python315_blockers={"x": projects[:1]})
+    assert 'it blocks 1 of GitHub\'s most-starred Python projects: <a href="../../python-3.15/p/o/p0/">P0</a>.</p>' in html
+
+
+def test_the_line_escapes_names():
+    projects = [make_project("o/p", 1, "<b>&", [make_blocker("x")])]
+    package = make_package("x", statuses=["missing", "wheel", "wheel"])
+    html = build_pages.page(package, make_scan([package]), "3.14", python315_blockers={"x": projects})
+    assert '<a href="../../python-3.15/p/o/p/">&lt;b&gt;&amp;</a>' in html and "<b>&" not in html
+
+
 def test_load_python315_blockers_missing_or_invalid(tmp_path):
     assert build_pages.load_python315_blockers(tmp_path / "no-such-file.json") == {}
     bad = tmp_path / "bad.json"
@@ -89,6 +135,7 @@ def test_page_names_the_blocked_projects_most_starred_first():
     for i in range(5):
         assert f'<a href="../../python-3.15/p/o/p{i}/">Project{i}</a>' in html
     assert "Project5" not in html
+    assert '<a href="../../python-3.15/p/o/p4/">Project4</a> and 1 more.</p>' in html
     # Most-starred first: Project0's link comes before Project4's.
     assert html.index("Project0") < html.index("Project4")
 

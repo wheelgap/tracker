@@ -642,9 +642,10 @@ def read_gap_wheels(path: Path | None, status_path: Path | None = None) -> dict[
 
 
 def load_python315_blockers(path: Path) -> dict[str, list[dict]]:
-    """Map each package the Python 3.15 data lists as a blocker to the projects it blocks, most-starred first.
-    A missing file, an unreadable one, or one that fails build_python315_page.check() reads as no blockers, so the
-    package pages still build."""
+    """Map each package that really blocks a project in the Python 3.15 data to the projects it blocks, most-starred
+    first. A blocker with `fixed_in` is left out: a newer release of it has the wheel and the project's pin is what's
+    in the way, so its page shouldn't say the package blocks anything. A missing file, an unreadable one, or one that
+    fails build_python315_page.check() reads as no blockers, so the package pages still build."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -657,8 +658,10 @@ def load_python315_blockers(path: Path) -> dict[str, list[dict]]:
         return {}
     blockers: dict[str, list[dict]] = {}
     for project in data["projects"]:
-        for blocker in project.get("blockers", []):
-            blockers.setdefault(canonical(blocker["package"]), []).append(project)
+        if False not in project["py315"].values():  # installs from wheels on every target checked
+            continue
+        for name in {canonical(b["package"]) for b in project["blockers"] if b["fixed_in"] is None}:
+            blockers.setdefault(name, []).append(project)
     for projects in blockers.values():
         projects.sort(key=lambda project: project["stars"], reverse=True)
     return blockers
@@ -733,8 +736,8 @@ def page(
     builds holds the package's build lab results; changes is its entry from changes_by_package.
     gap_wheels maps (canonical name, version, target) to each available wheel's status (read_gap_wheels).
     dropped, when given, collects how many malformed `way_out` and `install` entries the page left out.
-    python315_blockers maps each package the Python 3.15 data lists as a blocker to the projects it blocks,
-    most-starred first (load_python315_blockers)."""
+    python315_blockers maps each package that really blocks a project on Python 3.15 (no release with the wheel) to
+    the projects it blocks, most-starred first (load_python315_blockers)."""
     found = found or {}
     bundled = pyodide_locks.bundled(package, scan["targets"], found)
     way_out, bad = clean_way_out(package.get("way_out", {}))
@@ -815,14 +818,15 @@ def page(
     if python315_blockers:
         blocked = python315_blockers.get(canonical(name), [])
         if blocked:
-            shown = blocked[:5]
-            links = ", ".join(
+            links = [
                 f'<a href="../../python-3.15/p/{e(project["repo"], quote=True)}/">{e(project["name"])}</a>'
-                for project in shown
-            )
+                for project in blocked[:5]
+            ]
+            if len(blocked) > 5:
+                links.append(f"{len(blocked) - 5} more")
             python315_line = (
                 f'\n    <p class="sub">On <a href="../../python-3.15/">Python 3.15</a> it blocks '
-                f"{len(blocked)} of GitHub's most-starred Python projects: {links}.</p>"
+                f"{len(blocked)} of GitHub's most-starred Python projects: {join_names(links)}.</p>"
             )
     slug = quote(canonical(name), safe="")
     badge_md = (
