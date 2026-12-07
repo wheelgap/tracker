@@ -543,6 +543,24 @@ class DrawingTests(unittest.TestCase):
                     with self.subTest(kind=kind, size=size, line=line):
                         self.assertLessEqual(canvas.width(line, kind, size), card_text.width(line, kind, size) / card_text.SLACK)
 
+    def test_most_wanted_card_is_drawn_installed_and_published_from_the_same_data(self):
+        from scripts import build_python315_page
+
+        path = ROOT / "data" / "python-3.15-projects.json"
+        page = "python-3.15/most-wanted"
+        card = share_cards.cards(*DATA, path)[page]
+        headline = "onnxruntime is blocking 6 popular projects on Python 3.15"
+        self.assertIn(headline, " ".join(" ".join(self.assert_fits(card)).split()))
+        with tempfile.TemporaryDirectory() as temp:
+            drawn, site = Path(temp) / "drawn", Path(temp) / "site"
+            png = share_cards.write(drawn, card, FONTS)
+            self.assertEqual(share_cards.install(drawn, site, {page: card}), [page])
+            build_python315_page.build(path, site)
+            self.assertEqual(share_cards.png_size(png.read_bytes()), (1280, 640))
+            html = (site / page / "index.html").read_text(encoding="utf-8")
+            self.assertIn(headline, html)
+            self.assertIn(card["image"], html)
+
     def test_every_python_315_project_card_fits(self):
         python315 = ROOT / "data" / "python-3.15-projects.json"
         coverage = ROOT / "data" / "coverage.json"  # as the workflow draws them: blockers by download rank

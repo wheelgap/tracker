@@ -80,12 +80,16 @@ def cards(
         ),
         "platforms/history": lambda: build_platform_history.card(build_platform_history.load(timeline)),
     }
-    if python315 is not None:  # the Python 3.15 projects page (build_python315_page.py), when its data is given
-        makers["python-3.15"] = lambda: build_python315_page.card(build_python315_page.load(python315))
+    out: dict[str, dict | str] = {}
+    if python315 is not None:
         try:
             data = build_python315_page.load(python315)
-        except SystemExit:  # the page's own card above says why; without the page there are no project pages
+        except SystemExit as error:
+            out["python-3.15"] = str(error)  # No project or ranking pages can be built without this data.
             data = {"projects": []}
+        else:
+            makers["python-3.15"] = lambda: build_python315_page.card(data)
+            makers["python-3.15/most-wanted"] = lambda: build_python315_page.most_wanted_card(data)
         ranks = build_python315_page.load_ranks(coverage) if data["projects"] else {}
         for project in data["projects"]:  # each project's page, python-3.15/p/OWNER/NAME, but those with no card
             if project["repo"] in build_python315_page.NO_CARD:
@@ -94,7 +98,6 @@ def cards(
             makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
     if coverage is not None:  # the top-100 readiness grid (build_top100.py), drawn from the same scan
         makers[build_top100.PAGE] = lambda: build_top100.card(build_top100.load(coverage))
-    out: dict[str, dict | str] = {}
     for page, make in makers.items():
         try:
             card = make()
