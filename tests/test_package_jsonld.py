@@ -76,7 +76,8 @@ def test_open_graph_and_twitter_card_tags():
         return match.group(1)
 
     assert meta("property", "og:type") == "website"
-    # The title leads with the newest Python's answer (#331), not the error: the error stays in the heading.
+    # The share title is the newest Python's answer (#331); <title> keeps the error people search for first.
+    assert "<title>Failed building wheel for numpy? Python 3.13 wheels on 1 of 2 platforms</title>" in page
     assert meta("property", "og:title") == "Does numpy have Python 3.13 wheels? On 1 of 2: not Alpine ARM64"
     assert meta("property", "og:url") == "https://wheelgap.github.io/tracker/p/numpy/"
     assert meta("property", "og:image") == "https://wheelgap.github.io/tracker/og.png"

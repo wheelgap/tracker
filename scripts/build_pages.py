@@ -176,6 +176,20 @@ def answer_title(package: dict, columns: dict[str, int], python: str) -> str:
     return f"Does {name} have Python {python} wheels? On {wheel} of {total}: not {_missing_names(missing)}"
 
 
+def short_answer(package: dict, columns: dict[str, int], python: str) -> str | None:
+    """The newest Python's answer in a few words, with the badge's numbers (answer_title()): what follows the install
+    error in an error page's title, and what the description leads with. None for a package the scan couldn't look up."""
+    if package.get("error"):
+        return None
+    total = len(columns)
+    wheel = sum(1 for i in columns.values() if package["results"][i] in build_badges.INSTALLABLE)
+    if wheel == total:
+        return f"Python {python} wheels on all {total} platforms"
+    if wheel == 0:
+        return f"no Python {python} wheels yet"
+    return f"Python {python} wheels on {wheel} of {total} platforms"
+
+
 def package_card(package: dict, scan: dict, python: str) -> dict | None:
     """The package page's link preview card (build_platform_pages.share_card()): the Python 3.15 project cards'
     layout (#327): "PYTHON 3.15", "<name> has Python 3.15 wheels on all 8 platforms" or "... on 5 of 8", plus a
@@ -844,14 +858,16 @@ def page(
     )
     url = f"{BASE_URL}p/{canonical(name)}/"
     summary = describe(package, columns, python, targets)
-    # The title, the description and the og:title all lead with the newest Python's answer (#331): what people
-    # search for. The heading underneath keeps the error people paste into a search box ("Failed building wheel
-    # for ..."), and the FAQ answers it.
-    title = answer_title(package, columns, python)
-    summary = f"{title}. {summary}"
+    # The newest Python's answer (#331): what people search for when no install error brought them here. It's the
+    # og:title of every page and the <title> of a page without an install error; the description leads with the
+    # short answer when both still fit the length search engines show.
+    question = answer_title(package, columns, python)
+    short = short_answer(package, columns, python)
+    short = short and short[0].upper() + short[1:]
+    description = f"{short}. {summary}" if short and len(short) + 2 + len(summary) <= DESCRIPTION_LIMIT else summary
     # A package that builds from source somewhere is searched for by its error, not by "wheel coverage": people (and
-    # their coding agents) paste "Failed building wheel for NAME" into a search box. The heading keeps that error;
-    # only the title leads with the 3.15 answer.
+    # their coding agents) paste "Failed building wheel for NAME" into a search box, so its <title> keeps leading with
+    # that error, and the 3.15 answer follows it.
     # Only regular Pythons on native platforms count. Not Pyodide: nobody's pip builds there. Not free-threaded: a gap
     # only on 3.14t would head the page with an error the summary under it (regular Python) says nobody gets.
     cells = (
@@ -870,6 +886,7 @@ def page(
         heading = f"No matching distribution found for {name}?"
     else:
         heading = f"{name} wheel coverage"
+    title = f"{heading} {short}" if cells and short else question
     answer = faq = ""
     if cells:
         # The example command names a Python and platform that really has the page's error: the Python the summary
@@ -994,8 +1011,8 @@ def page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="{CSP}">
   <title>{e(title)}</title>
-  <meta name="description" content="{e(summary)}">
-{build_campaigns.og_tags(title, summary, url, card)}
+  <meta name="description" content="{e(description)}">
+{build_campaigns.og_tags(question, description, url, card)}
   <link rel="canonical" href="{e(url)}">
 {build_campaigns.stylesheets("../../")}
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">

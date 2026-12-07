@@ -138,15 +138,27 @@ class PageTests(unittest.TestCase):
         assert match, key
         return match.group(1)
 
-    def test_title_description_and_og_title_lead_with_the_answer(self):
+    def test_error_page_title_keeps_the_error_first_then_the_answer(self):
         pkg = package(1, "numpy", {"win-arm64"})
         page = self.build(pkg)
-        title = "Does numpy have Python 3.15 wheels? On 7 of 8: not Windows ARM64"
+        # The install error people paste into a search box stays first in <title> and the heading.
+        self.assertIn("<title>Failed building wheel for numpy? Python 3.15 wheels on 7 of 8 platforms</title>", page)
+        self.assertIn("<h1>Failed building wheel for numpy?</h1>", page)
+        self.assertEqual(
+            self.meta(page, "property", "og:title"),
+            "Does numpy have Python 3.15 wheels? On 7 of 8: not Windows ARM64",
+        )
+        description = self.meta(page, "name", "description")
+        self.assertLessEqual(len(description), build_pages.DESCRIPTION_LIMIT)
+
+    def test_page_without_an_error_leads_with_the_answer(self):
+        page = self.build(package(1, "numpy"))
+        title = "Does numpy have Python 3.15 wheels? Yes, on all 8 platforms"
         self.assertIn(f"<title>{title}</title>", page)
         self.assertEqual(self.meta(page, "property", "og:title"), title)
-        self.assertTrue(self.meta(page, "name", "description").startswith(f"{title}. "))
-        # The heading keeps the error people paste into a search box.
-        self.assertIn("<h1>Failed building wheel for numpy?</h1>", page)
+        description = self.meta(page, "name", "description")
+        self.assertTrue(description.startswith("Python 3.15 wheels on all 8 platforms. "))
+        self.assertLessEqual(len(description), build_pages.DESCRIPTION_LIMIT)
 
     def test_page_with_its_own_card_names_it(self):
         pkg = package(1, "numpy")

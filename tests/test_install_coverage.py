@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -372,11 +373,10 @@ class DescribeWholeTreeTests(unittest.TestCase):
                 "targets": self.targets, "packages": [self.package(install)]}
         python = build_pages.newest_non_free_threaded(self.targets)
         self.assertEqual(python, "3.15")
-        # The page's description leads with the 3.15 answer (#331), then the install sentence.
-        self.assertIn(
-            f'<meta name="description" content="Does mcp have Python 3.15 wheels? Yes, on all 8 platforms. {expected}">',
-            build_pages.page(scan["packages"][0], scan, python),
-        )
+        # The description is the install sentence, led by the short 3.15 answer (#331) when both fit.
+        page = build_pages.page(scan["packages"][0], scan, python)
+        description = re.search(r'<meta name="description" content="([^"]*)">', page).group(1)
+        self.assertIn(description, (expected, f"Python 3.15 wheels on all 8 platforms. {expected}"))
 
     def test_page_and_og_description_use_the_same_sentence(self):
         install = self.install(win_arm64={"status": "source", "blockers": [blocker("crypto<x>")]})
@@ -384,9 +384,9 @@ class DescribeWholeTreeTests(unittest.TestCase):
                 "targets": self.targets, "packages": [self.package(install)]}
         page = build_pages.page(scan["packages"][0], scan, "3.14")
         sentence = "on Windows ARM64 it builds crypto&lt;x&gt; from source."
-        # The description leads with the 3.14 answer (#331), then the install sentence; both tags carry the same text.
-        self.assertIn('<meta name="description" content="Does mcp have Python 3.14 wheels? Yes, on all 8 platforms. '
-                      f'pip install mcp on Python 3.14: wheels for the whole tree on 7 of the 8 platforms checked; {sentence}">', page)
-        self.assertIn('<meta property="og:description" content="Does mcp have Python 3.14 wheels? Yes, on all 8 platforms. '
-                      'pip install mcp on Python 3.14: wheels', page)
+        # Both tags carry the same text, ending with the install sentence.
+        install_sentence = f"pip install mcp on Python 3.14: wheels for the whole tree on 7 of the 8 platforms checked; {sentence}"
+        description = re.search(r'<meta name="description" content="([^"]*)">', page).group(1)
+        self.assertTrue(description.endswith(install_sentence))
+        self.assertIn(f'<meta property="og:description" content="{description}">', page)
         self.assertEqual(page.count(sentence), 3)  # meta, og and the visible summary
