@@ -709,7 +709,7 @@ test("the package files loadLab() already fetches give the share card its ranks,
   assert.deepEqual(calls, ["table", "card"]);
   // renderShareCard() hands pythonCard() the ranks it has, keyed by canonical name.
   const render = read("check.mjs").match(/^function renderShareCard\(\) \{.*?^}$/ms)[0];
-  assert.match(render, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks\)/);
+  assert.match(render, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks, python\)/);
 });
 
 test("the badge is a small static image on the page's own origin, offered as Markdown under the copy buttons", () => {
@@ -2271,7 +2271,7 @@ test("the share card's section sits right under the verdict, with named buttons 
   assert.match(section[1], /<img class="py-card-img" id="py-card-img" alt="" width="1280" height="640">/);
   // Each control's accessible name: its text, with any visually hidden part.
   const names = Object.fromEntries([...section[1].matchAll(/<(button|a)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)<\/\1>/g)].map((m) => [m[2], m[3].replace(/<[^>]+>/g, "")]));
-  assert.deepEqual(Object.keys(names).sort(), ["card-bluesky", "card-check", "card-copy", "card-download", "card-share", "card-x"]);
+  assert.deepEqual(Object.keys(names).sort(), ["card-bluesky", "card-check", "card-copy", "card-download", "card-share", "card-switch", "card-x"]);
   assert.equal(names["card-copy"], "Copy image");
   assert.equal(names["card-download"], "Download image");
   assert.equal(names["card-share"], "Share…");
@@ -2316,14 +2316,14 @@ function shareCardPage({ result, fixes = null, clipboard = true, canShare = null
   const URL = { createObjectURL: () => "blob:card", revokeObjectURL: () => {} };
   const page = new Function(
     "$", "state", "drawCard", "navigator", "ClipboardItem", "URL", "status", "runCheck", "sortPythons", "NEWEST_PYTHON",
-    "pythonCard", "cardAlt", "cardFilename", "postTexts", "postLinks", "shareUrls", "setTimeout", "cardMeasure", "autoPick",
+    "pythonCard", "cardAlt", "cardFilename", "postTexts", "postLinks", "shareUrls", "setTimeout", "cardMeasure", "autoPick", "cardPythonName",
     `let shareCard = null; let cardDownloadUrl = null;\n${canCopy}\n${render}\n${handlers.join("\n")}\nreturn renderShareCard;`,
   )(
     $, state, drawCard, navigator, ClipboardItem, URL, (text, error) => calls.push(["status", text, error]),
     () => calls.push(["runCheck", [...state.pythons]]), checkLogic.sortPythons, checkLogic.NEWEST_PYTHON, checkLogic.pythonCard,
     checkLogic.cardAlt, checkLogic.cardFilename, checkLogic.postTexts, checkLogic.postLinks, checkLogic.shareUrls, () => {},
     (text) => text.length * 18, // the canvas's measureText, stood in
-    checkLogic.autoPick,
+    checkLogic.autoPick, checkLogic.cardPythonName,
   );
   return { renderShareCard: page, $, state, calls, drawn };
 }
@@ -2333,6 +2333,67 @@ const cardBase = (pythons, rows = []) => ({
   lockfile: "uv.lock", packages: 4, targets: cardTargets(pythons), outside_lock: [], outside_environments: [], unknown_environments: {},
   rows, skipped: [], skipped_kinds: [], private: [], extra_indexes: [], looked_up: false,
   per_target: Object.fromEntries(cardTargets(pythons).map((t) => [t.label, { wheel: 4, source: 0, missing: 0, unknown: 0 }])),
+});
+
+test("the free-threaded card uses its own targets and shares the selected verdict", async () => {
+  const label = "3.14t win-amd64";
+  const row = { name: "example", version: "1", gaps: [label], statuses: { [label]: "source" } };
+  const page = shareCardPage({ result: cardBase(["3.15", "3.14t"], [row]) });
+  page.renderShareCard();
+  assert.equal(page.drawn.at(-1).kind, "ready");
+  const toggle = page.$("card-switch");
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.textContent, "Show free-threaded Python 3.14 card");
+  toggle.onclick();
+  await Promise.resolve();
+  const card = page.drawn.at(-1);
+  assert.equal(card.eyebrow.toUpperCase(), "FREE-THREADED PYTHON 3.14");
+  assert.equal(card.headline, "o/r can't install from wheels on free-threaded Python 3.14 on Windows x64");
+  assert.deepEqual(card.blockers, ["example"]);
+  assert.equal(page.$("py-card-title").textContent, "On free-threaded Python 3.14");
+  assert.equal(toggle.textContent, "Show Python 3.15 card");
+  assert.match(page.$("card-download").download, /3\.14t\.png$/);
+  assert.match(new URL(page.$("card-x").href).searchParams.get("text"), /free-threaded Python 3\.14/);
+  toggle.onclick();
+  assert.equal(page.drawn.at(-1).python, "3.15");
+  assert.equal(page.$("py-card-title").textContent, "On Python 3.15");
+});
+
+test("a check with 3.14 and 3.14t but not 3.15 still offers 3.15, and can switch to the 3.14t card", () => {
+  const page = shareCardPage({ result: cardBase(["3.14", "3.14t"]), pythons: ["3.14", "3.14t"] });
+  page.renderShareCard();
+  assert.equal(page.$("py-card-body").hidden, true);
+  assert.equal(page.$("card-check").hidden, false);
+  assert.equal(page.$("card-check").textContent, "Check it on Python 3.15");
+  assert.equal(page.drawn.length, 0);
+  const toggle = page.$("card-switch");
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.textContent, "Show free-threaded Python 3.14 card");
+  toggle.onclick();
+  assert.equal(page.drawn.at(-1).headline, "o/r installs from wheels on free-threaded Python 3.14");
+  assert.equal(page.$("card-check").hidden, true);
+  toggle.onclick();
+  assert.equal(page.$("card-check").hidden, false);
+  page.$("card-check").onclick();
+  assert.deepEqual(page.calls.filter(([what]) => what === "runCheck"), [["runCheck", ["3.14", "3.14t", "3.15"]]]);
+});
+
+test("a new repo's card starts on the newest Python again, and the switch looks like the card's other buttons", () => {
+  const start = read("check.mjs").match(/^function start\(repo, query = null\) \{.*?^}$/ms)[0];
+  assert.match(start, /state\.threadedCard = false;/);
+  assert.match(read("index.html"), /<button type="button" class="action" id="card-switch" hidden><\/button>/);
+});
+
+test("a free-threaded-only result shares the newest checked t build and requires full coverage", () => {
+  const result = cardBase(["3.14t", "3.15t"]);
+  const page = shareCardPage({ result });
+  page.renderShareCard();
+  assert.equal(page.drawn.at(-1)?.headline, "o/r installs from wheels on free-threaded Python 3.15");
+  assert.equal(page.$("card-switch").hidden, true);
+  result.private.push("unverified");
+  page.renderShareCard();
+  assert.equal(page.$("py-card-body").hidden, true);
+  assert.match(page.$("py-card-note").textContent, /wasn't checked/);
 });
 
 test("a blocked result draws its card, says it in the alt text, and fills the post links", async () => {
@@ -2449,7 +2510,7 @@ test("the card is drawn with the verdict and again when the fixes come in, and h
   assert.doesNotMatch(card, /innerHTML|insertAdjacentHTML|outerHTML/);
   assert.match(card, /ctx\.fillText\(op\.text, op\.x, op\.y\)/);
   // The card's first line is fitted with the fonts it's drawn in.
-  assert.match(card, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks\)/);
+  assert.match(card, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks, python\)/);
   assert.match(card, /cardLayout\(card, cardMeasure\)/);
 });
 

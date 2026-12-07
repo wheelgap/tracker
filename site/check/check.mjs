@@ -7,7 +7,7 @@ import {
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks,
   notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
-  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
+  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
 } from "./check-logic.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -100,7 +100,7 @@ const state = {
   repo: null, ref: null, root: null, plan: null, detected: null, projectName: null, lockfile: null, auto: false, fileNotice: null, pythons: [], platforms: [],
   pickContext: null, subfolderPick: null,
   result: null, fixes: null, gapWheels: null, fixesDone: false, python: null, platform: null, showAll: false, truncated: false, lab: {},
-  inputError: false, preset: null, armPreset: false,
+  inputError: false, preset: null, armPreset: false, threadedCard: false,
 };
 
 function status(content, error = false) {
@@ -184,6 +184,7 @@ function onWorkerMessage({ data }) {
 
 function start(repo, query = null) {
   state.inputError = false;
+  state.threadedCard = false; // a new repo's card starts on the newest Python again
   state.repo = repo;
   state.query = query;
   state.result = null;
@@ -825,20 +826,35 @@ function renderShareCard() {
   const repoName = `${state.repo.owner}/${state.repo.name}`;
   // PyPI download ranks from the tracker's package files loadLab() already fetched (none for a private index's names).
   const ranks = Object.fromEntries(Object.entries(state.lab || {}).filter(([, p]) => Number.isInteger(p.rank)).map(([n, p]) => [n, p.rank]));
-  const card = pythonCard(r, repoName, state.fixes, cardMeasure, ranks);
+  // The newest Python's card, or its offer to add it when the check left it out. A check with a free-threaded build too
+  // can switch to that build's card (the newest one checked); one with only free-threaded builds shows it straight away.
+  const checked = sortPythons(r.targets.map((t) => t.python));
+  const threaded = checked.filter((v) => v.endsWith("t")).at(-1);
+  const both = threaded && checked.some((v) => !v.endsWith("t"));
+  const python = threaded && (!both || state.threadedCard) ? threaded : NEWEST_PYTHON;
+  const toggle = $("card-switch");
+  toggle.hidden = !both;
+  if (both) {
+    toggle.textContent = `Show ${cardPythonName(python === threaded ? NEWEST_PYTHON : threaded)} card`;
+    toggle.onclick = () => {
+      state.threadedCard = python !== threaded;
+      renderShareCard();
+    };
+  }
+  const card = pythonCard(r, repoName, state.fixes, cardMeasure, ranks, python);
   const drawn = card.kind === "blocked" || card.kind === "ready";
   $("py-card").hidden = false;
-  $("py-card-title").textContent = `On Python ${card.python}`;
+  $("py-card-title").textContent = `On ${cardPythonName(card.python)}`;
   $("py-card-body").hidden = !drawn;
   $("card-check").hidden = card.kind !== "unchecked";
-  $("card-check").textContent = `Check it on Python ${card.python}`;
+  $("card-check").textContent = `Check it on ${cardPythonName(card.python)}`;
   $("py-card-note").textContent = card.kind === "unchecked"
-    ? `This check didn't include Python ${card.python}. Add it to see whether ${repoName} installs from wheels there, and get a card to share.`
+    ? `This check didn't include ${cardPythonName(card.python)}. Add it to see whether ${repoName} installs from wheels there, and get a card to share.`
     : drawn ? `${card.checked ? `${card.checked}. ` : ""}Share it: each post links to this check, run again on the same Pythons and platforms.` : card.note;
   if (!drawn) return;
   // As the badge's link: lock= only when the file isn't the one a visit with the repo alone would check.
   const defaultLock = state.plan ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
-  const posts = postTexts(card, shareUrls(state.repo, r, defaultLock));
+  const posts = postTexts(card, shareUrls(state.repo, r, defaultLock, card.python));
   const links = postLinks(posts);
   $("card-x").href = links.x;
   $("card-bluesky").href = links.bluesky;

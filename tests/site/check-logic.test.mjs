@@ -8,7 +8,7 @@ import {
   fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer,
 } from "../../site/check/check-logic.mjs";
 import {
-  NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
+  NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardPythonName, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
   cardLayout,
 } from "../../site/check/check-logic.mjs";
 import fs from "node:fs";
@@ -1761,6 +1761,56 @@ test("the shared links: the same check first, lock= only when it isn't the file 
   assert.deepEqual(shareUrls({ owner: "o", name: "r", ref: null }, cardResult(), "uv.lock"), [
     `${CHECK_URL}?repo=o/r&py=3.14,3.15&t=linux-x86_64,macos-arm64,win-amd64`, `${CHECK_URL}?repo=o/r&py=3.15`, CHECK_URL,
   ]);
+});
+
+test("a free-threaded card names its Python as free-threaded Python 3.14 on the card, in its posts and in its notes", () => {
+  assert.equal(cardPythonName("3.15"), "Python 3.15");
+  assert.equal(cardPythonName("3.14t"), "free-threaded Python 3.14");
+  const pythons = ["3.14", "3.14t"];
+  const t = (extra = {}) => cardResult({ pythons, ...extra });
+  const ready = pythonCard(t({ rows: [["old", "1.0", on(THREE, "source", "3.14")]] }), "o/r", null, null, {}, "3.14t");
+  assert.equal(ready.kind, "ready");
+  assert.equal(ready.python, "3.14t");
+  assert.equal(ready.eyebrow, "Free-threaded Python 3.14");
+  assert.equal(ready.headline, "o/r installs from wheels on free-threaded Python 3.14");
+  assert.equal(postText(ready, 280), "o/r installs from wheels on free-threaded Python 3.14 on Linux x86_64, macOS Apple silicon and Windows x64. Check yours:");
+  // Only the 3.14t targets count: a gap on 3.14 alone leaves it ready, one on 3.14t blocks it.
+  const rows = [["numpy", "2.3.0", on(["win-amd64"], "source", "3.14t")]];
+  const blocked = pythonCard(t({ rows }), "o/r", null, null, {}, "3.14t");
+  assert.equal(blocked.kind, "blocked");
+  assert.equal(blocked.headline, "o/r can't install from wheels on free-threaded Python 3.14 on Windows x64");
+  assert.equal(postText(blocked, 280), "o/r can't install from wheels on free-threaded Python 3.14 on Windows x64 yet: blocked by numpy. Check yours:");
+  assert.equal(postText(blocked, 70), "Can it install from wheels on free-threaded Python 3.14? Check yours:");
+  // The second line: no newer wheel, or one in a newer release.
+  const none = { "numpy==2.3.0": { found: {}, loses: [] } };
+  assert.deepEqual(pythonCard(t({ rows }), "o/r", none, null, {}, "3.14t").lines,
+    ["Blocked by numpy", "It has no free-threaded Python 3.14 wheel for Windows x64 yet"]);
+  const all = PLATFORMS.map(([p]) => p);
+  assert.equal(pythonCard(t({ platforms: all, rows: [["numpy", "2.3.0", on(all, "source", "3.14t")]] }), "o/r", none, null, {}, "3.14t").lines[1],
+    "It has no free-threaded Python 3.14 wheel yet");
+  const fixed = { "numpy==2.3.0": { found: { "3.14t win-amd64": "2.4" }, loses: [] } };
+  assert.equal(pythonCard(t({ rows }), "o/r", fixed, null, {}, "3.14t").lines[1], "It has a free-threaded Python 3.14 wheel in a newer release");
+  // No card: the note names it the same way.
+  const unsure = pythonCard(t({ rows: [["mystery", "1", on(["win-amd64"], "unknown", "3.14t")]] }), "o/r", null, null, {}, "3.14t");
+  assert.equal(unsure.kind, "none");
+  assert.equal(unsure.note, "No free-threaded Python 3.14 card: 1 package couldn't be checked on free-threaded Python 3.14, so this page can't say whether it installs from wheels there.");
+  // The default is still the newest Python, which this check left out.
+  assert.deepEqual(pythonCard(t(), "o/r"), { kind: "unchecked", python: "3.15" });
+});
+
+test("a free-threaded card's shorter link checks that build, so Bluesky's question and its link agree", () => {
+  const repo = { owner: "o".repeat(39), name: "n".repeat(100), ref: null };
+  const lockfile = `${"a/".repeat(146)}uv.lock`;
+  const result = cardResult({ pythons: ["3.14", "3.14t", "3.15"], lockfile, rows: [["numpy", "2.0", on(THREE, "source", "3.14t")]] });
+  const urls = shareUrls(repo, result, null, "3.14t");
+  assert.equal(urls[2], `${CHECK_URL}?repo=${repo.owner}/${repo.name}&py=3.14t`);
+  assert.equal(shareUrls(repo, result, null)[2], `${CHECK_URL}?repo=${repo.owner}/${repo.name}&py=3.15`); // the default card's
+  const posts = postTexts(pythonCard(result, `${repo.owner}/${repo.name}`, null, null, {}, "3.14t"), urls);
+  assert.notEqual(posts.bluesky.url, urls[0]);
+  assert.equal(posts.bluesky.text, "Can it install from wheels on free-threaded Python 3.14? Check yours:");
+  assert.equal(posts.bluesky.url, urls[2]);
+  assert.deepEqual(fromQuery(posts.bluesky.url.slice(posts.bluesky.url.indexOf("?"))).pythons, ["3.14t"]);
+  assert.ok([...`${posts.bluesky.text} ${posts.bluesky.url}`].length <= 300);
 });
 
 test("the post links carry each site's text and link, encoded", () => {
