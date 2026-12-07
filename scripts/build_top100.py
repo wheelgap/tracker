@@ -62,12 +62,16 @@ def entries(scan: dict) -> tuple[str, str, list[dict], int]:
         if not build_badges.SAFE_NAME.fullmatch(name) or name in {e["name"] for e in out}:
             print(f"::warning::build_top100: skipping {p['name']!r}", file=sys.stderr)
             continue
+        if p.get("error"):  # the lookup failed: the badge says "unknown", so this doesn't name platforms either
+            out.append({"name": name, "ready": False, "missing": [], "pure": False, "unknown": True})
+            continue
         missing = [
             build_pages.PLATFORM_NAMES[scan["targets"][i]["platform"]]
             for i in indexes
             if p["results"][i] not in build_badges.INSTALLABLE
         ]
-        out.append({"name": name, "ready": not missing, "missing": missing})
+        pure = bool(p.get("pure"))
+        out.append({"name": name, "ready": not missing, "missing": missing, "pure": pure, "unknown": False})
     return python, date, out, len(indexes)
 
 
@@ -90,6 +94,8 @@ def card(scan: dict) -> dict:
 
 
 def _missing(entry: dict) -> str:
+    if entry.get("unknown"):
+        return "Couldn't be looked up in this scan"
     names = entry["missing"]
     if len(names) > 3:
         return f"{', '.join(names[:3])} and {len(names) - 3} more"
@@ -107,6 +113,16 @@ def page(scan: dict, preview: dict | None = None) -> str:
         f"{title}, as of the {date} scan. "
         f"A package counts as ready when it ships a wheel on all {total} native platforms; Pyodide isn't counted."
     )
+    # As the campaign pages say it: a pure-Python package's one py3 wheel covers every platform, so the count
+    # flatters the packages with compiled code, which need a wheel built for each.
+    pure = sum(1 for entry in found if entry["ready"] and entry["pure"])
+    compiled = [entry for entry in found if not entry["pure"] and not entry["unknown"]]
+    compiled_ready = sum(1 for entry in compiled if entry["ready"])
+    flatters = (
+        f"<p>{pure} of the {ready} are pure Python: their one py3 wheel installs on every platform, so that count "
+        f"flatters it. Of the {len(compiled)} with compiled code, {compiled_ready} ship a Python {e(python)} wheel "
+        "on every platform.</p>"
+    )
     waiting = [entry for entry in found if not entry["ready"]]
     platforms = [
         build_pages.PLATFORM_NAMES[t["platform"]]
@@ -120,7 +136,7 @@ def page(scan: dict, preview: dict | None = None) -> str:
             for entry in waiting
         )
         table = (
-            build_campaigns.table_open("Still waiting for a Python 3.15 wheel", "caption-waiting")
+            build_campaigns.table_open(f"Still waiting for a Python {python} wheel", "caption-waiting")
             + "<thead><tr><th scope=\"col\">Package</th><th scope=\"col\">Missing a wheel on</th></tr></thead><tbody>"
             + rows
             + "</tbody></table></div>"
@@ -136,12 +152,12 @@ def page(scan: dict, preview: dict | None = None) -> str:
             "platform.</p></section>"
         )
     image = (
-        f'<p><img src="../top-100.png" alt="{e(title)}" width="1280" height="640"></p>'
+        f'<figure class="share-grid"><img src="../top-100.png" alt="{e(title)}" width="1280" height="640"></figure>'
         if preview is not None
         else ""
     )
     content = (
-        f"{image}{waiting_section}"
+        f"{image}{flatters}{waiting_section}"
         '<section aria-labelledby="method"><h2 id="method">How a square is decided</h2>'
         f"<p>One square per package, green when it ships a wheel on every native platform for Python {e(python)} "
         f"({e(build_pages.join_names(platforms))}), "

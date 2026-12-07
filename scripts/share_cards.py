@@ -394,7 +394,8 @@ def _chart_card(canvas: Canvas, card: dict) -> None:
 
 def _grid_card(canvas: Canvas, card: dict) -> None:
     """The top-100 readiness grid (build_top100.py): the headline and the date, then ten rows of ten labelled
-    squares, green for a package with a wheel on every native platform, orange otherwise. A long name is clipped
+    squares, green for a package with a wheel on every native platform, grey for one the scan couldn't look up,
+    orange otherwise. A long name is clipped
     with an ellipsis to its column, so every label stays inside the margins."""
     grid = card["grid"]
     width = WIDTH - 2 * MARGIN
@@ -412,6 +413,8 @@ def _grid_card(canvas: Canvas, card: dict) -> None:
         x = MARGIN + (i % 10) * pitch_x
         cy = top + (i // 10) * pitch_y
         colour = COLOURS["linux_aarch64"] if entry["ready"] else COLOURS["freethreaded"]
+        if entry.get("unknown"):
+            colour = COLOURS["muted"]
         canvas.rect((x, cy, x + square, cy + square), colour)
         label = clip(canvas, entry["name"], "regular", 13, pitch_x - square - 10)
         canvas.text(x + square + 8, cy + square / 2, label, "regular", 13, COLOURS["text"], anchor="lm")
