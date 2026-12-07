@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import os
 import subprocess
@@ -184,6 +185,110 @@ def compile_command(
         str(output),
     ]
 
+PIN = re.compile(
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9_.-]*)=="
+    r"(?P<version>[0-9][A-Za-z0-9.+!_-]*)"
+)
+
+
+def read_resolved_pins(path: Path) -> list[str]:
+    """Read exact pins from uv's wheel-only resolution output.
+
+    Reject unsupported entries rather than silently omitting dependencies.
+    """
+    pins = []
+    seen = set()
+
+    for number, raw in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        line = raw.strip()
+
+        if not line or line.startswith("#"):
+            continue
+
+        match = PIN.fullmatch(line)
+        if match is None:
+            raise ValueError(
+                f"{path}:{number}: unsupported resolution entry: {line}"
+            )
+
+        name = match.group("name")
+        version = match.group("version")
+        canonical = re.sub(r"[-_.]+", "-", name).lower()
+
+        if canonical in seen:
+            raise ValueError(f"{path}:{number}: duplicate package: {name}")
+
+        seen.add(canonical)
+        pins.append(f"{name}=={version}")
+
+    if not pins:
+        raise ValueError(f"{path}: no pinned packages found")
+
+    return pins
+
+def verify_resolved_pins(
+    resolution: Path,
+    target: str,
+    python_version: str,
+    out: Path,
+    names: set[str],
+) -> list[dict]:
+    """Check selected baseline pins against the free-threaded wheel ABI.
+
+    These are exact-version wheel checks, not definitive dependency
+    blockers: another version might satisfy the project's constraints.
+    """
+    if not names:
+        raise ValueError("at least one package name is required")
+
+    selected = {
+        re.sub(r"[-_.]+", "-", name).lower()
+        for name in names
+    }
+
+    pins = read_resolved_pins(resolution)
+    available = {
+        re.sub(r"[-_.]+", "-", spec.split("==", 1)[0]).lower()
+        for spec in pins
+    }
+
+    missing = selected - available
+    if missing:
+        raise ValueError(
+            f"packages not present in baseline resolution: {sorted(missing)}"
+        )
+
+    results = []
+
+    for spec in pins:
+        name = spec.split("==", 1)[0]
+        canonical = re.sub(r"[-_.]+", "-", name).lower()
+
+        if canonical not in selected:
+            continue
+
+        evidence_dir = out / "pin-checks" / target / canonical
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+
+        evidence = pip_probe(
+            spec,
+            target,
+            python_version,
+            evidence_dir,
+        )
+
+        results.append({
+            "spec": spec,
+            "target": target,
+            "status": evidence["status"],
+            "evidence_dir": str(evidence_dir),
+            "log": evidence["log"],
+            "wheels": evidence["wheels"],
+        })
+
+    return results
 
 def classify(returncode: int, output: str) -> str:
     """Distinguish a resolver refusal from an execution error."""
