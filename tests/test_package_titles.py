@@ -156,9 +156,7 @@ class PageTests(unittest.TestCase):
         title = "Does numpy have Python 3.15 wheels? Yes, on all 8 platforms"
         self.assertIn(f"<title>{title}</title>", page)
         self.assertEqual(self.meta(page, "property", "og:title"), title)
-        description = self.meta(page, "name", "description")
-        self.assertTrue(description.startswith("Python 3.15 wheels on all 8 platforms. "))
-        self.assertLessEqual(len(description), build_pages.DESCRIPTION_LIMIT)
+        self.assertLessEqual(len(self.meta(page, "name", "description")), build_pages.DESCRIPTION_LIMIT)
 
     def test_page_with_its_own_card_names_it(self):
         pkg = package(1, "numpy")

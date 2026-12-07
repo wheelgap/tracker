@@ -373,10 +373,7 @@ class DescribeWholeTreeTests(unittest.TestCase):
                 "targets": self.targets, "packages": [self.package(install)]}
         python = build_pages.newest_non_free_threaded(self.targets)
         self.assertEqual(python, "3.15")
-        # The description is the install sentence, led by the short 3.15 answer (#331) when both fit.
-        page = build_pages.page(scan["packages"][0], scan, python)
-        description = re.search(r'<meta name="description" content="([^"]*)">', page).group(1)
-        self.assertIn(description, (expected, f"Python 3.15 wheels on all 8 platforms. {expected}"))
+        self.assertIn(f'<meta name="description" content="{expected}">', build_pages.page(scan["packages"][0], scan, python))
 
     def test_page_and_og_description_use_the_same_sentence(self):
         install = self.install(win_arm64={"status": "source", "blockers": [blocker("crypto<x>")]})

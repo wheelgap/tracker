@@ -178,7 +178,7 @@ def answer_title(package: dict, columns: dict[str, int], python: str) -> str:
 
 def short_answer(package: dict, columns: dict[str, int], python: str) -> str | None:
     """The newest Python's answer in a few words, with the badge's numbers (answer_title()): what follows the install
-    error in an error page's title, and what the description leads with. None for a package the scan couldn't look up."""
+    error in an error page's title. None for a package the scan couldn't look up."""
     if package.get("error"):
         return None
     total = len(columns)
@@ -859,12 +859,11 @@ def page(
     url = f"{BASE_URL}p/{canonical(name)}/"
     summary = describe(package, columns, python, targets)
     # The newest Python's answer (#331): what people search for when no install error brought them here. It's the
-    # og:title of every page and the <title> of a page without an install error; the description leads with the
-    # short answer when both still fit the length search engines show.
+    # og:title of every page and the <title> of a page without an install error. The description (the summary) already
+    # counts the newest Python's platforms, so it stays as it is, within the length search engines show.
     question = answer_title(package, columns, python)
     short = short_answer(package, columns, python)
     short = short and short[0].upper() + short[1:]
-    description = f"{short}. {summary}" if short and len(short) + 2 + len(summary) <= DESCRIPTION_LIMIT else summary
     # A package that builds from source somewhere is searched for by its error, not by "wheel coverage": people (and
     # their coding agents) paste "Failed building wheel for NAME" into a search box, so its <title> keeps leading with
     # that error, and the 3.15 answer follows it.
@@ -1011,8 +1010,8 @@ def page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="{CSP}">
   <title>{e(title)}</title>
-  <meta name="description" content="{e(description)}">
-{build_campaigns.og_tags(question, description, url, card)}
+  <meta name="description" content="{e(summary)}">
+{build_campaigns.og_tags(question, summary, url, card)}
   <link rel="canonical" href="{e(url)}">
 {build_campaigns.stylesheets("../../")}
   <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
