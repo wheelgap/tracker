@@ -1,6 +1,6 @@
-"""The top-100 readiness grids (scripts/build_top100.py, issues #341 and #350): the count, the colour rule (abi3
-counts, Pyodide doesn't), the label fitting for long names, the page the publish step writes, and the free-threaded
-grid drawn from the same scan."""
+"""The top-100 readiness grids (scripts/build_top100.py, issues #341, #350 and #351): the count, the colour rule
+(abi3 counts, Pyodide doesn't), the label fitting for long names, the page the publish step writes, and the
+free-threaded and Windows on ARM grids drawn from the same scan."""
 
 import contextlib
 import io
@@ -288,7 +288,7 @@ class FreeThreadedTests(unittest.TestCase):
     """The free-threaded grid (#350): the same rule and page, for Python 3.14t, at platforms/free-threaded/top-100."""
 
     def test_it_is_one_of_the_published_grids(self):
-        self.assertEqual(build_top100.GRIDS, (build_top100.DEFAULT, FREE_THREADED))
+        self.assertEqual(build_top100.GRIDS, (build_top100.DEFAULT, FREE_THREADED, WINDOWS_ARM))
         self.assertEqual(build_top100.DEFAULT, build_top100.Grid("python-3.15/top-100", "3.15"))
 
     def test_count_is_the_314t_targets_only(self):
@@ -377,6 +377,137 @@ class FreeThreadedTests(unittest.TestCase):
         self.assertNotIn("platforms/free-threaded/top-100", share_cards.cards(*DATA))
 
 
+WINDOWS_ARM = build_top100.Grid("platforms/windows-arm/top-100", "newest", "win-arm64")
+
+
+def arm_scan(results=None, pure=(), pythons=("3.14", "3.15")):
+    """100 packages with a wheel everywhere but on the newest Python's win-arm64, where results (name: result) says;
+    on older Pythons and the other platforms, a wheel."""
+    results = results or {}
+    labels = targets(pythons)
+    packages = []
+    for rank in range(1, 101):
+        name = f"pkg-{rank:03d}"
+        row = [
+            results.get(name, "wheel") if (t["python"], t["platform"]) == (pythons[-1], "win-arm64") else "wheel"
+            for t in labels
+        ]
+        packages.append({
+            "rank": rank, "name": name, "version": "1.0", "downloads": 1000 - rank, "pure": name in pure,
+            "error": None, "results": row,
+        })  # fmt: skip
+    data = scan(packages)
+    data["targets"] = labels
+    return data
+
+
+class WindowsArmTests(unittest.TestCase):
+    """The Windows on ARM grid (#351): one platform, win-arm64, for the newest regular Python in the scan."""
+
+    def test_count_is_win_arm64_on_the_newest_regular_python(self):
+        data = arm_scan({"pkg-002": "source", "pkg-003": "missing"})
+        # A free-threaded Python newer than it doesn't count as the newest regular one.
+        data["targets"].append({"label": "3.16t win-arm64", "python": "3.16t", "platform": "win-arm64"})
+        for p in data["packages"]:
+            p["results"].append("source")
+        python, date, found, total = build_top100.entries(data, WINDOWS_ARM)
+        self.assertEqual((python, date, total), ("3.15", "2026-12-07", 1))
+        self.assertEqual(sum(1 for e in found if e["ready"]), 98)
+        self.assertEqual([e["missing"] for e in found[1:3]], [["Windows ARM64"], ["Windows ARM64"]])
+        self.assertEqual(sum(1 for e in build_top100.entries(data)[2] if e["ready"]), 98)  # 3.15's own grid agrees
+        self.assertEqual(
+            build_top100.headline(python, 98, 100, "win-arm64"),
+            "98 of the top 100 PyPI packages ship Windows on ARM wheels for Python 3.15",
+        )
+
+    def test_a_newer_python_moves_it(self):
+        data = arm_scan({"pkg-001": "source"}, pythons=("3.14", "3.15", "3.16"))
+        python, _, found, _ = build_top100.entries(data, WINDOWS_ARM)
+        self.assertEqual((python, sum(1 for e in found if e["ready"])), ("3.16", 99))
+        self.assertEqual(build_top100.card(data, WINDOWS_ARM)["grid"]["python"], "3.16")
+
+    def test_only_win_arm64_decides_a_square(self):
+        data = arm_scan()
+        index = next(i for i, t in enumerate(data["targets"]) if t["label"] == "3.15 macos-x86_64")
+        data["packages"][0]["results"][index] = "source"
+        _, _, found, _ = build_top100.entries(data, WINDOWS_ARM)
+        self.assertTrue(found[0]["ready"])
+        self.assertFalse(build_top100.entries(data)[2][0]["ready"])  # but it does on the every-platform grid
+
+    def test_no_win_arm64_target_stops_the_page(self):
+        data = arm_scan()
+        keep = [i for i, t in enumerate(data["targets"]) if t["platform"] != "win-arm64"]
+        data["targets"] = [data["targets"][i] for i in keep]
+        for p in data["packages"]:
+            p["results"] = [p["results"][i] for i in keep]
+        with self.assertRaisesRegex(SystemExit, "no targets for Python 3.15 on win-arm64"):
+            build_top100.entries(data, WINDOWS_ARM)
+
+    def test_card(self):
+        made = build_top100.card(arm_scan({"pkg-100": "source"}), WINDOWS_ARM)
+        self.assertEqual(made["page"], "platforms/windows-arm/top-100")
+        self.assertEqual(made["image"], "https://wheelgap.github.io/tracker/platforms/windows-arm/top-100.png")
+        self.assertEqual(made["headline"], "99 of the top 100 PyPI packages ship Windows on ARM wheels for Python 3.15")
+        self.assertEqual((made["eyebrow"], made["colour"]), ("Windows on ARM", "win_arm64"))
+        self.assertEqual(made["grid"]["python"], "3.15")
+
+    def test_page(self):
+        data = arm_scan({"pkg-099": "source", "pkg-100": "missing"}, pure={f"pkg-{i:03d}" for i in range(1, 81)})
+        failed = data["packages"][97]
+        failed["error"], failed["results"] = "lookup failed", ["unknown"] * len(failed["results"])
+        text = build_top100.page(data, build_top100.card(data, WINDOWS_ARM), WINDOWS_ARM)
+        title = "97 of the top 100 PyPI packages ship Windows on ARM wheels for Python 3.15"
+        self.assertIn(f"<title>{title}</title>", text)
+        self.assertIn("A package counts as ready when it ships a wheel that installs on Windows ARM64 with Python 3.15.",
+                      text)  # fmt: skip
+        self.assertIn('<link rel="canonical" href="https://wheelgap.github.io/tracker/platforms/windows-arm/top-100/">',
+                      text)  # fmt: skip
+        self.assertIn('href="../../../style.css', text)
+        self.assertIn("80 of the 97 are pure Python", text)
+        self.assertIn("Of the 19 with compiled code, 17 ship a Windows on ARM wheel for Python 3.15.</p>", text)
+        self.assertIn("Still waiting for a Windows on ARM wheel for Python 3.15", text)
+        # Each waiting package links its package page, with what the scan found on Windows ARM64.
+        self.assertIn('<th scope="col">On Windows ARM64</th>', text)
+        self.assertIn('href="https://wheelgap.github.io/tracker/p/pkg-099/">pkg-099</a></td><td>from source</td>', text)
+        self.assertIn('href="https://wheelgap.github.io/tracker/p/pkg-100/">pkg-100</a></td><td>can&#x27;t install</td>',
+                      text)  # fmt: skip
+        self.assertIn("pkg-098</a></td><td>Couldn&#x27;t be looked up in this scan</td>", text)
+        self.assertIn("green when it ships a wheel for Windows ARM64 on Python 3.15, orange otherwise.", text)
+        self.assertIn("A wheel tagged abi3 or py3 counts", text)
+        self.assertNotIn("wheels badge", text)
+        self.assertNotIn("Pyodide", text)
+        self.assertIn('<a href="https://wheelgap.github.io/tracker/platforms/windows-arm/">Windows on ARM', text)
+
+    def test_page_with_nothing_waiting(self):
+        text = build_top100.page(arm_scan(), None, WINDOWS_ARM)
+        self.assertIn("None: all 100 of the top 100 ship a Windows on ARM wheel for Python 3.15.</p>", text)
+
+    def test_build_publishes_it_at_its_own_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp) / "_site"
+            coverage = Path(temp) / "coverage.json"
+            coverage.write_text(json.dumps(arm_scan()), encoding="utf-8")
+            drawn = None
+            if FONTS is not None:
+                drawn = Path(temp) / "cards"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    share_cards.write(drawn, build_top100.card(arm_scan(), WINDOWS_ARM), FONTS)
+            with contextlib.redirect_stdout(io.StringIO()):
+                written = build_top100.build(coverage, site, drawn, WINDOWS_ARM)
+            self.assertEqual(written, site / "platforms" / "windows-arm" / "top-100" / "index.html")
+            png = site / "platforms" / "windows-arm" / "top-100.png"
+            if FONTS is not None:
+                self.assertEqual(share_cards.png_size(png.read_bytes()), (1280, 640))
+            else:
+                self.assertFalse(png.exists())
+
+    def test_share_cards_draws_it(self):
+        found = share_cards.cards(*DATA, ROOT / "data" / "python-3.15-projects.json", ROOT / "data" / "coverage.json")
+        live = build_top100.card(build_top100.load(ROOT / "data" / "coverage.json"), WINDOWS_ARM)
+        self.assertEqual(found["platforms/windows-arm/top-100"], live)
+        self.assertRegex(live["headline"], r"^\d+ of the top 100 PyPI packages ship Windows on ARM wheels for Python 3\.\d+$")
+
+
 class CommandLineTests(unittest.TestCase):
     def test_python_and_page_pick_the_grid(self):
         self.assertEqual(build_top100.parse(["c.json", "_site"]), (["c.json", "_site"], build_top100.DEFAULT))
@@ -389,6 +520,14 @@ class CommandLineTests(unittest.TestCase):
             (["c.json", "_site"], FREE_THREADED),
         )
 
+    def test_platform_picks_one(self):
+        self.assertEqual(
+            build_top100.parse(
+                ["c.json", "_site", "--python", "newest", "--platform", "win-arm64", "--page", "platforms/windows-arm/top-100"]
+            ),
+            (["c.json", "_site"], WINDOWS_ARM),
+        )
+
     def test_bad_arguments_stop(self):
         for argv in (
             ["c.json"],
@@ -398,6 +537,10 @@ class CommandLineTests(unittest.TestCase):
             ["c.json", "_site", "--python", "3.14t", "--page", "../top-100"],
             ["c.json", "_site", "--python", "3.14t", "--page", "/top-100"],
             ["c.json", "_site", "--python", "3.14t", "--page", "platforms//top-100"],
+            ["c.json", "_site", "--platform", "win-arm64"],  # without --python and --page
+            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform", "pyodide"],
+            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform", "win-arm"],
+            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform"],
         ):
             with self.assertRaises(SystemExit, msg=argv):
                 build_top100.parse(argv)
@@ -422,15 +565,20 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_builds_each_other_grid_before_the_page_that_links_it(self):
         step = self.scan.split("\n  publish:\n")[1].split("- name: Assemble the site")[1]
         install = step.index("scripts/share_cards.py install")
+        linked_from = {
+            "platforms/free-threaded/top-100": "scripts/build_free_threaded.py",
+            "platforms/windows-arm/top-100": "scripts/build_windows_arm.py",
+        }
         for grid in build_top100.GRIDS[1:]:
+            platform = f" --platform {grid.platform}" if grid.platform else ""
             command = (
-                f'scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python {grid.python} '
-                f"--page {grid.page}"
+                f'scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python {grid.python}'
+                f"{platform} --page {grid.page}"
             )
             self.assertEqual(step.count(command), 1, command)
             at = step.index(command)
             self.assertLess(install, at)
-            self.assertLess(at, step.index("scripts/build_free_threaded.py"))  # which links it only if it's built
+            self.assertLess(at, step.index(linked_from[grid.page]))  # which links it only if it's built
             line = step[step.rindex("\n", 0, at) : step.index("\n", at)]
             self.assertTrue(line.strip().startswith("if ! python3 "), line)  # a failure warns, never stops the deploy
 

@@ -1,6 +1,7 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
 pages, for each project's page under python-3.15/p/ and each most-wanted package's page under python-3.15/most-wanted/,
-for the top-100 readiness grids (python-3.15/top-100 and platforms/free-threaded/top-100), and for the top 500 package pages (p/NAME/), from the same data
+for the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100 and
+platforms/windows-arm/top-100), and for the top 500 package pages (p/NAME/), from the same data
 and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
 numbers are the page's.
 

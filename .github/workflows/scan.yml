@@ -288,8 +288,8 @@ jobs:
   cards:
     # Extra: the link preview images (og:image) of the Windows on ARM, free-threaded, Platform history and Python 3.15
     # pages, of each project's page under python-3.15/p/ and each most-wanted package's page under
-    # python-3.15/most-wanted/, of the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100),
-    # and of the top 500 package pages (p/NAME/, about 640 PNGs in all, under a minute), drawn by
+    # python-3.15/most-wanted/, of the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100,
+    # platforms/windows-arm/top-100), and of the top 500 package pages (p/NAME/, about 640 PNGs in all, under a minute), drawn by
     # scripts/share_cards.py from the same data and functions as the pages. Drawing runs third-party code (Pillow),
     # so it's a job of its own with a read-only token, like the scan, and publish copies a card in only after checking
     # it (a 1280x640 PNG, drawn from the numbers publish itself computes). Whatever happens here the site publishes;
@@ -400,6 +400,11 @@ jobs:
           # the grid simply isn't published this time.
           if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python 3.14t --page platforms/free-threaded/top-100; then
             echo "::warning::build_top100 failed, so the free-threaded top-100 page isn't published this time"
+          fi
+          # The same for Windows on ARM (one platform, the newest regular Python in the scan), before the Windows on ARM
+          # page, which links it only if it was built.
+          if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python newest --platform win-arm64 --page platforms/windows-arm/top-100; then
+            echo "::warning::build_top100 failed, so the Windows on ARM top-100 page isn't published this time"
           fi
           # Extra page, from the committed data/upstream-fixes-freethreaded.json (upstream-fixes.yml refreshes it weekly;
           # this never fetches), the lab's data/builds.json and the proofs. First of the three it's linked from (the
