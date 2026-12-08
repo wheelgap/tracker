@@ -920,6 +920,28 @@ def test_plan_lists_a_pyproject_after_the_lockfiles_in_its_folder():
     assert [l["offline"] for l in plan["lockfiles"]] == [True, False, True, False]
 
 
+def test_a_dropped_file_is_planned_and_detected_like_a_repo_with_only_that_file(tmp_path):
+    # #332: worker.mjs's loadLocal() runs plan() on the dropped names and detect() on a root with nothing to read, so
+    # tests/site/check-logic.test.mjs's droppedPick() cases (copied from these answers) start from what a repo gets.
+    plan = lambda *names: json.loads(driver.plan(json.dumps(list(names))))
+    assert plan("uv.lock", "pyproject.toml")["lockfiles"] == [
+        {"path": "uv.lock", "offline": True}, {"path": "pyproject.toml", "offline": False},
+    ]
+    assert plan("uv.lock", "pyproject.toml")["configs"] == ["pyproject.toml"]
+    assert plan("requirements-dev.txt")["lockfiles"] == [{"path": "requirements-dev.txt", "offline": False, "other": True}]
+    assert plan("requirements.txt")["configs"] == []
+    for name in ("pylock.toml", "poetry.lock", "pdm.lock"):
+        assert plan(name)["lockfiles"] == [{"path": name, "offline": True}]
+    # A poetry.lock reads the pyproject.toml beside it, and a requirements file its installer settings: both are
+    # fetched (here, taken from the dropped files) before the check.
+    assert json.loads(driver.configs_for("poetry.lock", json.dumps(["pyproject.toml"]))) == ["pyproject.toml"]
+    assert json.loads(driver.configs_for("requirements.txt", json.dumps(["pyproject.toml"]))) == ["pyproject.toml"]
+    (tmp_path / ".git").mkdir()
+    detected = json.loads(driver.detect(str(tmp_path)))
+    assert detected["python_from"] == "default" and detected["platforms_from"] == "default"
+    assert detected["found"] == [] and detected["unreadable"] == []
+
+
 def test_plan_says_whether_the_root_is_a_project_and_whether_it_listed_every_file():
     # #238: autoPick() never takes a subfolder's only input for the project's beside a root setup.py or setup.cfg,
     # or when plan() left files out, as `wheelgap DIR` doesn't (sources._unread_project, and its search's limit).

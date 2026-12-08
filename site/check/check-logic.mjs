@@ -248,6 +248,49 @@ export function isReadableFile(path) {
   return fileKind(path) !== null;
 }
 
+// --- A file dropped on the page (#332), for a project whose repo isn't public ---
+
+// The same limit as a repo's file (worker.mjs's MAX_FILE).
+export const MAX_DROP = 25 * 1024 * 1024;
+const DROP_NAMES = ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "pyproject.toml"];
+export const DROP_TYPES = "uv.lock, pylock.toml, poetry.lock, pdm.lock, requirements*.txt or pyproject.toml";
+const droppable = (name) => DROP_NAMES.includes(name) || /^requirements[A-Za-z0-9._-]*\.txt$/.test(name);
+
+// The files dropped or picked ({name, size} each) as the page checks them: {input, files} with `input` the file to
+// check and `files` every name to hand the worker, or {error} saying why not. One file, or one with the
+// pyproject.toml beside it (a poetry.lock's direct dependencies, a requirements file's or uv.lock's project settings),
+// read as it is read beside that file in a repo. The project's name for the card comes from that pyproject.toml too.
+export function droppedFiles(files) {
+  const list = [...(files || [])];
+  if (!list.length) return { error: "No file was dropped." };
+  if (list.length > 2) return { error: `Drop one file at a time (a ${DROP_TYPES}), with its pyproject.toml if it has one.` };
+  const bad = list.find((f) => !droppable(String(f?.name ?? "")));
+  if (bad) {
+    // A browser's second download of a file gets a number ("uv (1).lock"): the page reads it by its real name only.
+    const real = String(bad?.name ?? "").replace(/ ?\(\d+\)(?=\.[^.]+$)/, "");
+    if (real !== bad.name && droppable(real)) return { error: `${bad.name} isn't a file this page reads. Rename it to ${real} and drop it again.` };
+    return { error: `${bad?.name || "That file"} isn't a file this page reads. Drop a ${DROP_TYPES}.` };
+  }
+  const big = list.find((f) => !(f.size <= MAX_DROP));
+  if (big) return { error: `${big.name} is over 25 MB, too big to check in the browser. Run uvx wheelgap ${big.name} in your checkout instead.` };
+  const names = list.map((f) => f.name);
+  if (new Set(names).size < names.length) return { error: `Drop one ${names[0]}, not two.` };
+  if (list.length === 2) {
+    const other = names.find((n) => n !== "pyproject.toml");
+    if (!names.includes("pyproject.toml")) {
+      return { error: `Drop one file at a time, not ${names.join(" and ")}: only its pyproject.toml can come with it.` };
+    }
+    return { input: other, files: names };
+  }
+  return { input: names[0], files: names };
+}
+
+// The file the worker is told is loaded, as a repo's would be: plan()'s list for the dropped names, with the input
+// added when plan() doesn't list it by itself (pickRequestedFile()), so the dropped file is always the one checked.
+export function droppedPick(plan, input) {
+  return pickRequestedFile(plan.lockfiles, input, true, null);
+}
+
 // autoPick()'s `why` and `project`, only when it has them, so #229's answers keep their shape.
 const pickReason = (pick) => Object.fromEntries(["why", "project"].filter((k) => pick[k]).map((k) => [k, pick[k]]));
 
@@ -1321,7 +1364,9 @@ export function postTexts(card, urls) {
 // platforms, with lock= only when the file isn't the one the page picks by itself (`defaultLock`, as badgeMarkdown()
 // leaves it out). Then, for a site that counts the whole link, shorter ones: without the file, the repo on the card's
 // `python` alone (so Bluesky's question about a 3.14t card links to a 3.14t check), and the page's own address.
+// A dropped file (no `repo`) can't be checked again from a link, so its posts link to the page itself.
 export function shareUrls(repo, result, defaultLock = null, python = NEWEST_PYTHON) {
+  if (!repo) return [CHECK_URL];
   const pythons = sortPythons(result.targets.map((t) => t.python));
   const platforms = PLATFORMS.map(([p]) => p).filter((p) => result.targets.some((t) => t.platform === p));
   const lockfile = result.lockfile === defaultLock ? null : result.lockfile;
@@ -1342,7 +1387,9 @@ export function postLinks(posts) {
   };
 }
 
-export function cardFilename(repo, python) {
+// A dropped file's card is named for its project (`repo` null, `name` from its pyproject.toml, if any).
+export function cardFilename(repo, python, name = null) {
+  if (!repo) return `wheelgap-${canonicalName(name || "project")}-python-${python}.png`;
   return `wheelgap-${repo.owner}-${repo.name}-python-${python}.png`;
 }
 
