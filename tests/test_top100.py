@@ -1,5 +1,6 @@
-"""The top-100 readiness grid (scripts/build_top100.py, issue #341): the count, the colour rule (abi3 counts,
-Pyodide doesn't), the label fitting for long names, and the page the publish step writes."""
+"""The top-100 readiness grids (scripts/build_top100.py, issues #341 and #350): the count, the colour rule (abi3
+counts, Pyodide doesn't), the label fitting for long names, the page the publish step writes, and the free-threaded
+grid drawn from the same scan."""
 
 import contextlib
 import io
@@ -258,6 +259,150 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual((image.size, image.mode), ((1280, 640), "RGB"))
 
 
+FREE_THREADED = build_top100.Grid("platforms/free-threaded/top-100", "3.14t")
+FT_PLATFORMS = [p for p in PLATFORMS if p != "pyodide"]  # there's no free-threaded Pyodide
+
+
+def ft_scan(missing=None, pure=()):
+    """A scan of 3.14, 3.14t (no Pyodide) and 3.15, 100 packages with a wheel everywhere but the 3.14t targets in
+    missing (name: {platform: result}); the packages named in pure are pure Python."""
+    missing = missing or {}
+    labels = targets(("3.14",)) + [
+        {"label": f"3.14t {pl}", "python": "3.14t", "platform": pl} for pl in FT_PLATFORMS
+    ] + targets(("3.15",))
+    packages = []
+    for rank in range(1, 101):
+        name = f"pkg-{rank:03d}"
+        gaps = missing.get(name, {})
+        results = [gaps.get(t["platform"], "wheel") if t["python"] == "3.14t" else "wheel" for t in labels]
+        packages.append({
+            "rank": rank, "name": name, "version": "1.0", "downloads": 1000 - rank, "pure": name in pure,
+            "error": None, "results": results,
+        })  # fmt: skip
+    data = scan(packages)
+    data["targets"] = labels
+    return data
+
+
+class FreeThreadedTests(unittest.TestCase):
+    """The free-threaded grid (#350): the same rule and page, for Python 3.14t, at platforms/free-threaded/top-100."""
+
+    def test_it_is_one_of_the_published_grids(self):
+        self.assertEqual(build_top100.GRIDS, (build_top100.DEFAULT, FREE_THREADED))
+        self.assertEqual(build_top100.DEFAULT, build_top100.Grid("python-3.15/top-100", "3.15"))
+
+    def test_count_is_the_314t_targets_only(self):
+        # An abi3 wheel doesn't install on 3.14t, so the scan has no wheel there: here pkg-002 has none on Windows
+        # ARM64 and pkg-003 builds from source on every platform; 3.14 and 3.15 have wheels everywhere.
+        data = ft_scan({"pkg-002": {"win-arm64": "source"}, "pkg-003": dict.fromkeys(FT_PLATFORMS, "source")})
+        python, date, found, total = build_top100.entries(data, FREE_THREADED)
+        self.assertEqual((python, date, total), ("3.14t", "2026-12-07", 8))
+        self.assertEqual(sum(1 for e in found if e["ready"]), 98)
+        self.assertEqual(found[1]["missing"], ["Windows ARM64"])
+        self.assertEqual(len(found[2]["missing"]), 8)
+        self.assertEqual(sum(1 for e in build_top100.entries(data)[2] if e["ready"]), 100)  # 3.15's grid is untouched
+        self.assertEqual(
+            build_top100.headline(python, 98, 100), "98 of the top 100 PyPI packages ship free-threaded Python 3.14t wheels"
+        )
+
+    def test_no_314t_targets_stops_the_page(self):
+        data = scan([package(1, "pkg-001")])
+        with self.assertRaisesRegex(SystemExit, "no targets for Python 3.14t"):
+            build_top100.entries(data, FREE_THREADED)
+
+    def test_card(self):
+        made = build_top100.card(ft_scan({"pkg-100": {"macos-x86_64": "source"}}), FREE_THREADED)
+        self.assertEqual(made["page"], "platforms/free-threaded/top-100")
+        self.assertEqual(made["image"], "https://wheelgap.github.io/tracker/platforms/free-threaded/top-100.png")
+        self.assertEqual(made["address"], "wheelgap.github.io/tracker/platforms/free-threaded/top-100/")
+        self.assertEqual(made["headline"], "99 of the top 100 PyPI packages ship free-threaded Python 3.14t wheels")
+        self.assertEqual((made["eyebrow"], made["colour"]), ("Free-threaded Python", "freethreaded"))
+        self.assertEqual(made["grid"]["python"], "3.14t")
+
+    def test_page(self):
+        data = ft_scan({"pkg-100": {"macos-x86_64": "source"}}, pure={f"pkg-{i:03d}" for i in range(1, 81)})
+        text = build_top100.page(data, build_top100.card(data, FREE_THREADED), FREE_THREADED)
+        self.assertIn("<title>99 of the top 100 PyPI packages ship free-threaded Python 3.14t wheels</title>", text)
+        self.assertIn('<link rel="canonical" href="https://wheelgap.github.io/tracker/platforms/free-threaded/top-100/">',
+                      text)  # fmt: skip
+        self.assertIn('og:image" content="https://wheelgap.github.io/tracker/platforms/free-threaded/top-100.png"', text)
+        self.assertIn('<img src="../top-100.png"', text)
+        self.assertIn('href="../../../style.css', text)  # three folders down
+        self.assertIn('href="../../../favicon.svg"', text)
+        # The honesty line: 80 of the 99 ready are pure Python, and 19 of the 20 compiled ones ship a 3.14t wheel.
+        self.assertIn("80 of the 99 are pure Python", text)
+        self.assertIn("Of the 20 with compiled code, 19 ship a free-threaded Python 3.14t wheel on every platform.",
+                      text)  # fmt: skip
+        self.assertIn("Still waiting for a free-threaded Python 3.14t wheel", text)
+        self.assertIn('href="https://wheelgap.github.io/tracker/p/pkg-100/">pkg-100</a></td><td>macOS Intel', text)
+        self.assertIn("orange otherwise. A wheel tagged py3 counts: it installs on every Python. One tagged abi3 doesn't",
+                      text)  # fmt: skip
+        self.assertNotIn("wheels badge", text)  # the badge is for the newest regular Python
+        self.assertIn("its own cp314t wheel", text)
+        self.assertNotIn("Pyodide", text)  # there's no free-threaded Pyodide to leave out
+        self.assertNotIn("abi3 or py3 counts", text)
+        self.assertIn('<a href="https://wheelgap.github.io/tracker/platforms/free-threaded/">Free-threaded Python', text)
+        self.assertNotIn("python-3.15/", text)
+
+    def test_build_publishes_it_at_its_own_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp) / "_site"
+            coverage = Path(temp) / "coverage.json"
+            coverage.write_text(json.dumps(ft_scan()), encoding="utf-8")
+            drawn = None
+            if FONTS is not None:
+                drawn = Path(temp) / "cards"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    share_cards.write(drawn, build_top100.card(ft_scan(), FREE_THREADED), FONTS)
+                    # 3.15's card doesn't stand in for this one
+                    share_cards.write(drawn, build_top100.card(ft_scan()), FONTS)
+            with contextlib.redirect_stdout(io.StringIO()):
+                written = build_top100.build(coverage, site, drawn, FREE_THREADED)
+            self.assertEqual(written, site / "platforms" / "free-threaded" / "top-100" / "index.html")
+            self.assertFalse((site / "python-3.15").exists())
+            self.assertIn("https://wheelgap.github.io/tracker/platforms/free-threaded/top-100/",
+                          (site / "sitemap.xml").read_text(encoding="utf-8"))  # fmt: skip
+            png = site / "platforms" / "free-threaded" / "top-100.png"
+            if FONTS is not None:
+                self.assertEqual(share_cards.png_size(png.read_bytes()), (1280, 640))
+                self.assertIn('<img src="../top-100.png"', written.read_text(encoding="utf-8"))
+            else:
+                self.assertFalse(png.exists())
+
+    def test_share_cards_draws_both_grids(self):
+        found = share_cards.cards(*DATA, ROOT / "data" / "python-3.15-projects.json", ROOT / "data" / "coverage.json")
+        live = build_top100.card(build_top100.load(ROOT / "data" / "coverage.json"), FREE_THREADED)
+        self.assertEqual(found["platforms/free-threaded/top-100"], live)
+        self.assertRegex(live["headline"], r"^\d+ of the top 100 PyPI packages ship free-threaded Python 3\.14t wheels$")
+        self.assertNotIn("platforms/free-threaded/top-100", share_cards.cards(*DATA))
+
+
+class CommandLineTests(unittest.TestCase):
+    def test_python_and_page_pick_the_grid(self):
+        self.assertEqual(build_top100.parse(["c.json", "_site"]), (["c.json", "_site"], build_top100.DEFAULT))
+        self.assertEqual(
+            build_top100.parse(["c.json", "_site", "cards", "--python", "3.14t", "--page", "platforms/free-threaded/top-100"]),
+            (["c.json", "_site", "cards"], FREE_THREADED),
+        )
+        self.assertEqual(
+            build_top100.parse(["--page", "platforms/free-threaded/top-100", "c.json", "--python", "3.14t", "_site"]),
+            (["c.json", "_site"], FREE_THREADED),
+        )
+
+    def test_bad_arguments_stop(self):
+        for argv in (
+            ["c.json"],
+            ["c.json", "_site", "cards", "extra"],
+            ["c.json", "_site", "--python", "3.14t"],  # --page too, or neither
+            ["c.json", "_site", "--python", "3.14t", "--page"],
+            ["c.json", "_site", "--python", "3.14t", "--page", "../top-100"],
+            ["c.json", "_site", "--python", "3.14t", "--page", "/top-100"],
+            ["c.json", "_site", "--python", "3.14t", "--page", "platforms//top-100"],
+        ):
+            with self.assertRaises(SystemExit, msg=argv):
+                build_top100.parse(argv)
+
+
 class WorkflowTests(unittest.TestCase):
     """The grid is drawn in the read-only cards job (Pillow) and published by the publish job's stdlib step, after
     the share cards are installed, so the page names the grid only if it was drawn from this data."""
@@ -273,6 +418,21 @@ class WorkflowTests(unittest.TestCase):
         top100 = step.index("scripts/build_top100.py data/coverage.json _site")
         self.assertLess(install, top100)
         self.assertNotIn("PILLOW", publish)  # no third-party code where the deploy token is
+
+    def test_publish_builds_each_other_grid_before_the_page_that_links_it(self):
+        step = self.scan.split("\n  publish:\n")[1].split("- name: Assemble the site")[1]
+        install = step.index("scripts/share_cards.py install")
+        for grid in build_top100.GRIDS[1:]:
+            command = (
+                f'scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python {grid.python} '
+                f"--page {grid.page}"
+            )
+            self.assertEqual(step.count(command), 1, command)
+            at = step.index(command)
+            self.assertLess(install, at)
+            self.assertLess(at, step.index("scripts/build_free_threaded.py"))  # which links it only if it's built
+            line = step[step.rindex("\n", 0, at) : step.index("\n", at)]
+            self.assertTrue(line.strip().startswith("if ! python3 "), line)  # a failure warns, never stops the deploy
 
     def test_check_workflow_draws_the_grid_with_the_same_pillow(self):
         self.assertIn("pytest@8.4.2 tests/test_share_cards.py tests/test_top100.py", self.check)

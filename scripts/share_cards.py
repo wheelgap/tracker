@@ -1,6 +1,6 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
 pages, for each project's page under python-3.15/p/ and each most-wanted package's page under python-3.15/most-wanted/,
-for the top-100 readiness grid (python-3.15/top-100), and for the top 500 package pages (p/NAME/), from the same data
+for the top-100 readiness grids (python-3.15/top-100 and platforms/free-threaded/top-100), and for the top 500 package pages (p/NAME/), from the same data
 and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
 numbers are the page's.
 
@@ -102,8 +102,9 @@ def cards(
                 continue
             page = build_python315_page.project_url(project).removeprefix(build_python315_page.BASE).strip("/")
             makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
-    if coverage is not None:  # the top-100 readiness grid (build_top100.py), drawn from the same scan
-        makers[build_top100.PAGE] = lambda: build_top100.card(build_top100.load(coverage))
+    if coverage is not None:  # the top-100 readiness grids (build_top100.py), drawn from the same scan
+        for grid in build_top100.GRIDS:
+            makers[grid.page] = lambda grid=grid: build_top100.card(build_top100.load(coverage), grid)
     if coverage is not None:  # each package page's own card, for the top 500 by downloads (build_pages.py)
         # Imported here: build_pages doesn't import this module.
         if __package__:
@@ -421,8 +422,9 @@ def _chart_card(canvas: Canvas, card: dict) -> None:
 
 
 def _grid_card(canvas: Canvas, card: dict) -> None:
-    """The top-100 readiness grid (build_top100.py): the headline and the date, then ten rows of ten labelled
-    squares, green for a package with a wheel on every native platform, grey for one the scan couldn't look up,
+    """A top-100 readiness grid (build_top100.py): the headline and the date, then ten rows of ten labelled
+    squares, green for a package with a wheel on every native platform for the grid's Python, grey for one the scan
+    couldn't look up,
     orange otherwise. A long name is clipped
     with an ellipsis to its column, so every label stays inside the margins."""
     grid = card["grid"]
