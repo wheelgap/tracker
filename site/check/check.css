@@ -10,6 +10,14 @@
 .examples button:hover, .chip:hover, .action:hover { border-color: var(--text); }
 .examples button:focus-visible, .chip:focus-visible, .action:focus-visible, .lock-pick select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #status { min-height: 1.5em; overflow-wrap: anywhere; }
+
+/* A file dropped on the page (#332): a dashed box under the repo box, lit while a file is dragged over the page. */
+.drop { max-width: 640px; margin: 12px 0 14px; padding: 12px 14px; border: 1px dashed var(--wg-line-strong); border-radius: var(--radius); font-size: 0.92rem; }
+.drop p { margin: 0; overflow-wrap: anywhere; }
+.drop .note { margin-top: 6px; color: var(--muted); font-size: 0.85rem; }
+.drop .action { display: inline-block; padding: 3px 12px; margin-left: 2px; }
+.drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#drop-file:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
 #status.error { color: var(--missing); }
 
 .verdict-card { margin-top: 32px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
