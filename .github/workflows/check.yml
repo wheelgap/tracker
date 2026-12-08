@@ -45,10 +45,11 @@ jobs:
       - name: Repo checker driver
         # site/check/driver.py against the wheelgap release site/check/worker.mjs runs in the browser.
         # test_check_parity.py compares its answers with that release's CLI, for every file format the page reads.
+        # test_scan_python316.py needs wheelgap too (scripts/scan_python316.py matches files with its tag rules).
         run: |
           pin=$(sed -n 's/^export const WHEELGAP = "wheelgap==\(.*\)";$/\1/p' site/check/worker.mjs)
           # --refresh-package: never an older page for wheelgap, cached from before a release.
-          uvx --python 3.14 --refresh-package wheelgap --with "wheelgap==$pin" pytest@8.4.2 tests/test_check_driver.py tests/test_check_parity.py
+          uvx --python 3.14 --refresh-package wheelgap --with "wheelgap==$pin" pytest@8.4.2 tests/test_check_driver.py tests/test_check_parity.py tests/test_scan_python316.py
       - name: Site syntax
         run: node --check site/logic.js && node --check site/not-found.js && node --check site/app.js && node --check site/lab.js && for f in site/check/*.mjs site/upstream/*.mjs; do node --check "$f"; done
       - name: Site logic

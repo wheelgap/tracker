@@ -103,6 +103,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: uv run --no-project --with "$WHEELGAP_INSTALL" python scripts/scan_issues.py data/coverage.json
+      - name: Look for Python 3.16 wheels in the top packages
+        # Extra data (#326): the latest release of each of the top 100 packages with compiled wheels, matched against
+        # Python 3.16 by wheelgap's tag rules (about 100 PyPI lookups and one to python.org). If it fails or PyPI is
+        # slow, the previous data/python-3.16.json stays and the night's scan is still published.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: uv run --no-project --with "$WHEELGAP_INSTALL" python scripts/scan_python316.py data/coverage.json data/python-3.16.json
       - name: Update history
         run: python3 scripts/update_history.py data/coverage.json data/history.json
       - name: Record the wheels gained and lost
@@ -127,6 +134,7 @@ jobs:
             data/history.json
             data/changes.json
             data/drops.json
+            data/python-3.16.json
             data/campaigns/
 
   pip-check:
@@ -263,6 +271,16 @@ jobs:
               git add data/lockdown.json
             else
               echo "::warning::Not committing lockdown.json: it failed scripts/check_lockdown.py"
+            fi
+          fi
+          # The Python 3.16 file comes from the scan job, which ran third-party code: commit it only if it has exactly the
+          # shape scan_python316.py writes (stdlib check, size cap). Otherwise the previous one stays.
+          if [ -f data/python-3.16.json ] && [ ! -L data/python-3.16.json ]; then
+            if python3 scripts/build_python316_page.py --check data/python-3.16.json; then
+              git add data/python-3.16.json
+            else
+              echo "::warning::Not committing python-3.16.json: it failed build_python316_page.py --check"
+              git checkout -- data/python-3.16.json
             fi
           fi
           # Baselines: the artifact comes from a job that ran third-party code, so undo any change to the
@@ -426,6 +444,11 @@ jobs:
           # the download ranks the project cards and share links name blockers in.
           if ! python3 scripts/build_python315_page.py data/python-3.15-projects.json _site data/coverage.json; then
             echo "::warning::build_python315_page failed, so the Python 3.15 projects page isn't published this time"
+          fi
+          # Extra page, from the committed data/python-3.16.json (the scan job's Python 3.16 pass; this never fetches):
+          # which top packages already ship Python 3.16 wheels. A malformed file warns and leaves it out.
+          if ! python3 scripts/build_python316_page.py data/python-3.16.json _site; then
+            echo "::warning::build_python316_page failed, so the Python 3.16 page isn't published this time"
           fi
           # Extra page, from this scan's data/coverage.json (no network): the top-100 readiness grid and the page
           # listing the packages that aren't ready. After the share cards are installed, since the page names the
