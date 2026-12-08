@@ -664,6 +664,8 @@ test("the drop zone sits under the repo box and its examples, says the file isn'
   assert.ok(drop, "under the repo box's examples and preset, above the status line that reports its check");
   assert.match(drop[1], /<input type="file" id="drop-file" class="visually-hidden" multiple accept="\.lock,\.toml,\.txt"><label for="drop-file" class="action">choose a file<\/label>/);
   assert.match(drop[1], /never uploaded/);
+  // Honest about what does leave: names go to PyPI (a requirements file's internal names too) unless it names an index.
+  assert.match(drop[1], /only package names \(and pinned versions\) leave it: to look them up on PyPI, unless the file names another index/);
   for (const name of ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "requirements.txt", "pyproject.toml"]) assert.ok(drop[1].includes(`<code>${name}</code>`), name);
   const source = read("check.mjs");
   assert.match(source, /startWorker\(\)\.postMessage\(\{ id: \+\+seq, type: "load-local", files \}/);

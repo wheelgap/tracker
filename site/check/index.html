@@ -63,7 +63,7 @@
     <div class="drop" id="drop">
       <p><strong>Private project?</strong> Drop its <code>uv.lock</code>, <code>pylock.toml</code>, <code>poetry.lock</code>, <code>pdm.lock</code>, <code>requirements.txt</code> or <code>pyproject.toml</code> on this page (a lockfile can bring the <code>pyproject.toml</code> beside it), or
         <input type="file" id="drop-file" class="visually-hidden" multiple accept=".lock,.toml,.txt"><label for="drop-file" class="action">choose a file</label></p>
-      <p class="note">The file is read in your browser and never uploaded. As for a repo, all that's sent is the names (and pinned versions) of its packages from PyPI, to look them up on PyPI and in this site's data.</p>
+      <p class="note">The file is read in your browser and never uploaded. As for a repo, only package names (and pinned versions) leave it: to look them up on PyPI, unless the file names another index, and in this site's data.</p>
     </div>
     <p class="meta" id="status" role="status" aria-live="polite">Runs in your browser: Python loads (about 10 MB, once) when you click the box or an example.</p>
   </header>

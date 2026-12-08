@@ -1904,12 +1904,16 @@ test("a dropped file of each kind the page reads is checked, with the pyproject.
 });
 
 test("a dropped file that isn't one of these, or too many files, is refused with a reason and nothing is read", () => {
-  for (const name of ["README.md", "setup.py", "Pipfile.lock", "uv (1).lock", "constraints.txt", "pylock.dev.toml", "requirements.txt.bak", "../uv.lock", ""]) {
+  for (const name of ["README.md", "setup.py", "Pipfile.lock", "uv (1).lock.bak", "constraints.txt", "pylock.dev.toml", "requirements.txt.bak", "../uv.lock", ""]) {
     const { error, input } = droppedFiles(dropped(name));
     assert.equal(input, undefined, name);
     assert.match(error, /isn't a file this page reads\. Drop a uv\.lock, pylock\.toml, poetry\.lock, pdm\.lock, requirements\*\.txt or pyproject\.toml\./, name);
   }
   assert.match(droppedFiles(dropped("uv.lock", "notes.txt")).error, /^notes\.txt isn't a file this page reads/);
+  // A browser's numbered second download is named for what it is.
+  assert.equal(droppedFiles(dropped("uv (1).lock")).error, "uv (1).lock isn't a file this page reads. Rename it to uv.lock and drop it again.");
+  assert.equal(droppedFiles(dropped("requirements(2).txt")).error, "requirements(2).txt isn't a file this page reads. Rename it to requirements.txt and drop it again.");
+  assert.match(droppedFiles(dropped("setup (1).py")).error, /^setup \(1\)\.py isn't a file this page reads\. Drop a uv\.lock/);
   assert.match(droppedFiles(dropped("uv.lock", "requirements.txt")).error, /^Drop one file at a time, not uv\.lock and requirements\.txt: only its pyproject\.toml can come with it\.$/);
   assert.match(droppedFiles(dropped("uv.lock", "pyproject.toml", "requirements.txt")).error, /^Drop one file at a time/);
   assert.equal(droppedFiles(dropped("pyproject.toml", "pyproject.toml")).error, "Drop one pyproject.toml, not two.");

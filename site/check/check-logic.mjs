@@ -265,7 +265,12 @@ export function droppedFiles(files) {
   if (!list.length) return { error: "No file was dropped." };
   if (list.length > 2) return { error: `Drop one file at a time (a ${DROP_TYPES}), with its pyproject.toml if it has one.` };
   const bad = list.find((f) => !droppable(String(f?.name ?? "")));
-  if (bad) return { error: `${bad?.name || "That file"} isn't a file this page reads. Drop a ${DROP_TYPES}.` };
+  if (bad) {
+    // A browser's second download of a file gets a number ("uv (1).lock"): the page reads it by its real name only.
+    const real = String(bad?.name ?? "").replace(/ ?\(\d+\)(?=\.[^.]+$)/, "");
+    if (real !== bad.name && droppable(real)) return { error: `${bad.name} isn't a file this page reads. Rename it to ${real} and drop it again.` };
+    return { error: `${bad?.name || "That file"} isn't a file this page reads. Drop a ${DROP_TYPES}.` };
+  }
   const big = list.find((f) => !(f.size <= MAX_DROP));
   if (big) return { error: `${big.name} is over 25 MB, too big to check in the browser. Run uvx wheelgap ${big.name} in your checkout instead.` };
   const names = list.map((f) => f.name);
