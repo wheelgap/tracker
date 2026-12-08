@@ -987,13 +987,23 @@ def test_wanted_package_card_names_the_blocked_projects_and_the_upstream_issue()
         slow = page_mod.wanted_packages(data)[0]
         card = page_mod.wanted_package_card(data, slow)
         assert card["page"] == "python-3.15/most-wanted/slow-pkg"
-        assert card["headline"] == "slow_pkg is blocking 2 popular projects on Python 3.15"
+        assert card["headline"] == "slow_pkg blocks 2 popular projects on Python 3.15"
         assert card["emphasis"] == "slow_pkg"
         assert card["lines"] == ["Including a and b", "Upstream: owner/repo#1"]
         zeta = page_mod.wanted_packages(data)[1]
         assert page_mod.wanted_package_card(data, zeta)["lines"] == ["Including a and e", "100 combined GitHub stars"]
         assert page_mod.wanted_package_post_text(data, slow) == (
-            "slow_pkg is blocking 2 popular projects on Python 3.15: including a and b (upstream: owner/repo#1)."
+            "slow_pkg blocks 2 popular projects on Python 3.15: including a and b (upstream: owner/repo#1)."
+        )
+        linux = page_mod.wanted_packages(data)[2]  # one project, on one platform: singular, and says where
+        card = page_mod.wanted_package_card(data, linux)
+        assert card["headline"] == "linux-thing blocks 1 popular project on Python 3.15"
+        assert card["lines"] == ["Including e", "10 combined GitHub stars"]
+        assert page_mod._wanted_package_lede(data, linux).endswith(
+            "On Python 3.15 on Linux x86_64 it can't: no release of linux-thing has a Python 3.15 wheel there yet."
+        )
+        assert page_mod._wanted_package_lede(data, slow).endswith(
+            "On Python 3.15 they can't: no release of slow_pkg has a Python 3.15 wheel yet."
         )
     finally:
         page_mod.UPSTREAM = {}
@@ -1006,7 +1016,7 @@ def test_wanted_package_cards_name_three_projects_at_most_and_fit_the_card():
         rows = page_mod.wanted_packages(data)
         assert len(rows) == 22
         card = page_mod.wanted_package_card(data, rows[0])
-        assert card["headline"] == "onnxruntime is blocking 6 popular projects on Python 3.15"
+        assert card["headline"] == "onnxruntime blocks 6 popular projects on Python 3.15"
         assert card["lines"] == ["Including MoneyPrinterTurbo, odysseus, mempalace and 3 more",
                                   "Upstream: microsoft/onnxruntime#33271"]
         for row in rows:
@@ -1049,20 +1059,25 @@ def test_wanted_package_page_links_back_and_names_its_card(tmp_path, monkeypatch
     folder = site / "python-3.15" / "most-wanted" / "onnxruntime"
     card = page_mod.wanted_package_card(data, page_mod.wanted_packages(data)[0])
     text = (folder / "index.html").read_text(encoding="utf-8")
-    assert card["headline"] == "onnxruntime is blocking 2 popular projects on Python 3.15"
+    assert card["headline"] == "onnxruntime blocks 2 popular projects on Python 3.15"
     assert card["headline"] in text
     assert card["lines"] == ["Including user-a and user-b", "Upstream: owner/repo#1"]
     assert f'<link rel="canonical" href="{page_mod.WANTED_URL}onnxruntime/">' in text
     assert 'href="../../p/onnx/user-a/"' in text and 'href="../../p/onnx/user-b/"' in text
-    assert "upstream: owner/repo#1" in text
+    # where its wheel is awaited, the same link its row on the most-wanted page has
+    assert 'Waiting on its maintainers (<a href="https://github.com/owner/repo/issues/1">upstream: owner/repo#1</a>).' in text
+    assert "<code>onnxruntime</code> blocks 2" in text and "p/onnxruntime/" not in text  # no package page: no link
     assert "1,500 combined GitHub stars" in text and "75 (1 of 2 projects)" in text
-    assert "onnxruntime%20is%20blocking%202%20popular%20projects" in text  # the share links post the card's words
+    assert "onnxruntime%20blocks%202%20popular%20projects" in text  # the share links post the card's words
     assert card["image"] not in text
     assert (site / "sitemap.xml").read_text(encoding="utf-8").count(f"<loc>{page_mod.WANTED_URL}onnxruntime/</loc>") == 1
     (folder / "og.png").write_bytes(b"installed")
+    (site / "p" / "onnxruntime").mkdir(parents=True)
+    (site / "p" / "onnxruntime" / "index.html").write_text("", encoding="utf-8")
     page_mod.build(path, site)
     text = (folder / "index.html").read_text(encoding="utf-8")
     assert card["image"] in text and html.escape(card["alt"], quote=True) in text
+    assert '<a href="../../../p/onnxruntime/"><code>onnxruntime</code></a> blocks 2' in text  # its package page
 
 
 def test_with_no_missing_wheel_the_page_and_card_say_so():

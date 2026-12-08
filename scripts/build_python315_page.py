@@ -683,9 +683,9 @@ def wanted_package_url(row: dict) -> str:
 
 
 def wanted_package_headline(data: dict, row: dict) -> str:
-    """What a ranked package's card and page say first, as the most-wanted page's card says of the winner."""
+    """What a ranked package's card and page say first: "NAME blocks N popular projects on Python 3.15"."""
     count = len(row["projects"])
-    return f"{row['name']} is blocking {_plural(count, 'popular project', 'popular projects')} on Python {data['python']}"
+    return f"{row['name']} blocks {_plural(count, 'popular project', 'popular projects')} on Python {data['python']}"
 
 
 def wanted_package_names(row: dict) -> str:
@@ -722,14 +722,19 @@ def wanted_package_card(data: dict, row: dict) -> dict:
 
 
 def _wanted_package_lede(data: dict, row: dict) -> str:
-    """The package page's lede and meta description: which projects it blocks, and what they're waiting on."""
+    """The package page's lede and meta description: which projects it blocks, and what they're waiting on. Where it
+    blocks them on some platforms only, it says which: elsewhere it may well have the wheel."""
     count = len(row["projects"])
     names = _join([p["name"] for p in row["projects"]])
     verb = "installs" if count == 1 else "install"
     cant = "it can't" if count == 1 else "they can't"
+    where, there = "", ""
+    if len(row["platforms"]) < len(TARGETS):
+        where = " on " + _join([build_pages.PLATFORM_NAMES[t] for t in row["platforms"]])
+        there = " there"
     return (
-        f"On Python {_earlier(data)}, {names} {verb} from prebuilt wheels. On Python {data['python']} {cant}: "
-        f"no release of {row['name']} has a wheel yet."
+        f"On Python {_earlier(data)}, {names} {verb} from prebuilt wheels. On Python {data['python']}{where} {cant}: "
+        f"no release of {row['name']} has a Python {data['python']} wheel{there} yet."
     )
 
 
@@ -764,8 +769,9 @@ def _wanted_share(data: dict, row: dict) -> str:
     )
 
 
-def wanted_package_page(data: dict, row: dict, preview: dict | None = None) -> str:
-    """A ranked package's own page: the projects it blocks on Python 3.15, and where its wheel is awaited."""
+def wanted_package_page(data: dict, row: dict, preview: dict | None = None, pages: frozenset[str] = frozenset()) -> str:
+    """A ranked package's own page: the projects it blocks on Python 3.15, and where its wheel is awaited. pages: the
+    packages with a page of their own on the site (<site>/p/NAME/), to link, as the most-wanted page did."""
     e = html.escape
     py = e(data["python"])
     title = wanted_package_headline(data, row)
@@ -782,15 +788,14 @@ def wanted_package_page(data: dict, row: dict, preview: dict | None = None) -> s
         + '<thead><tr><th scope="col">Project</th><th scope="col">Stars</th><th scope="col">Blocked on</th>'
         "</tr></thead><tbody>" + rows + "</tbody></table></div>"
     )
-    upstream = ""
-    if entry := UPSTREAM.get(row["name"]):
-        upstream = (
-            f'<p>The Python {py} wheel work upstream: <a href="{e(entry["url"], quote=True)}">'
-            f"{e(entry['upstream'])}</a>.</p>"
-        )
+    # Where the wheel is awaited, as its row on the most-wanted page says it (_upstream: the same link, if known).
+    upstream = f"<p>Waiting on its maintainers{_upstream(row['entries'][0][1])}.</p>"
+    name = f"<code>{e(row['name'])}</code>"
+    if row["key"] in pages:
+        name = f'<a href="{WANTED_PACKAGE_ROOT}p/{e(row["key"], quote=True)}/">{name}</a>'
     content = (
         _wanted_share(data, row)
-        + f"<p><code>{e(row['name'])}</code> blocks {_plural(len(row['projects']), 'popular project', 'popular projects')} "
+        + f"<p>{name} blocks {_plural(len(row['projects']), 'popular project', 'popular projects')} "
         f"with {row['stars']:,} combined GitHub stars. Monthly PyPI downloads of the blocked projects: "
         f"{_download_total(row)}.</p>"
         + table
@@ -1432,7 +1437,7 @@ def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
         folder = wanted / row["key"]
         folder.mkdir(parents=True, exist_ok=True)
         own = wanted_package_card(data, row) if (folder / "og.png").is_file() else None
-        (folder / "index.html").write_text(wanted_package_page(data, row, own), encoding="utf-8")
+        (folder / "index.html").write_text(wanted_package_page(data, row, own, pages), encoding="utf-8")
         urls.append(wanted_package_url(row))
     for p in data["projects"]:  # check() has made sure each repo is a safe OWNER/NAME
         folder = out / "p" / p["repo"]
