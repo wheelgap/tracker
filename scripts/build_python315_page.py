@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import string
 import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -52,6 +53,9 @@ WHY = {
 # {upstream, url, state, checked} — where the Python 3.15 wheel work is happening, linked from the page. Empty when
 # the file wasn't loaded, so a page builds exactly as before without it (the tests build from small hand-made data).
 UPSTREAM: dict[str, dict] = {}
+# The waiting packages' GitHub repositories, from the same file's "repos" (canonical name -> OWNER/NAME, read from each
+# package's PyPI project_urls by scripts/python315_repos.py), for an "ask upstream" search where no issue is known (#343).
+REPOS: dict[str, str] = {}
 # An entry's upstream (OWNER/NAME#N) and url, which must be that issue or pull request on GitHub and nothing else.
 UPSTREAM_NAME = re.compile(rf"({REPO.pattern})#([1-9][0-9]{{0,9}})")
 UPSTREAM_URL = re.compile(rf"https://github\.com/({REPO.pattern})/(issues|pull)/([1-9][0-9]{{0,9}})")
@@ -65,6 +69,50 @@ def safe_repo(repo: object) -> bool:
     """OWNER/NAME as the project pages' folders and links use it: REPO, and neither part "." or ".." (GitHub allows
     neither), so a page can only ever be written inside python-3.15/p/."""
     return isinstance(repo, str) and bool(REPO.fullmatch(repo)) and not {".", ".."} & set(repo.split("/"))
+
+
+# A GitHub user or organization name: letters, digits and hyphens, up to 39 characters (older ones, such as dukpy's
+# amol-, may end in a hyphen).
+GITHUB_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+# github.com/OWNER/NAME as a package's project_urls give it, with anything after (/tree/main, .git, #readme).
+GITHUB_URL = re.compile(r"https?://(?:www\.)?github\.com/([^/?#]+)/([^/?#]+?)(?:\.git)?(?:[/?#].*)?", re.ASCII)
+# Top-level github.com paths that are site pages, not a user or organization (wheelgap's pypi._GITHUB_RESERVED_PATHS).
+GITHUB_RESERVED = frozenset({
+    "about", "apps", "collections", "contact", "enterprise", "explore", "features", "join", "login", "marketplace",
+    "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "signup", "site", "sponsors",
+    "topics", "trending", "users",
+})  # fmt: skip
+# project_urls labels that name the source repository, normalised as PEP 753 does, in order of preference. Download
+# last: TensorFlow and onnxruntime link their repository only as github.com/OWNER/NAME/tags there.
+SOURCE_LABELS = ("source", "sourcecode", "repository", "code", "github", "homepage", "download")
+LABEL_DROP = str.maketrans("", "", string.punctuation + string.whitespace)
+
+
+def github_repo(project_urls: object, home_page: object = None) -> str | None:
+    """OWNER/NAME of the package's github.com repository, from the first project_urls entry (then home_page) under a
+    source label (SOURCE_LABELS) that is a github.com repository URL; None when none is. site/check/check-logic.mjs's
+    githubRepo() follows the same rule (tests/ask_upstream_cases.json checks both)."""
+    by_label: dict[str, list[str]] = {}
+    if isinstance(project_urls, dict):
+        for label, url in project_urls.items():
+            if isinstance(label, str) and isinstance(url, str):
+                by_label.setdefault(label.translate(LABEL_DROP).lower(), []).append(url.strip())
+    if isinstance(home_page, str):
+        by_label.setdefault("homepage", []).append(home_page.strip())
+    for label in SOURCE_LABELS:
+        for url in by_label.get(label, []):
+            if not (url.isascii() and url.isprintable() and " " not in url and (m := GITHUB_URL.fullmatch(url))):
+                continue
+            owner, name = m[1], m[2]
+            if GITHUB_OWNER.fullmatch(owner) and owner.lower() not in GITHUB_RESERVED and safe_repo(f"{owner}/{name}"):
+                return f"{owner}/{name}"
+    return None
+
+
+def issue_search_url(repo: str, python: str) -> str:
+    """GitHub's issue search of OWNER/NAME for open issues that mention the Python version: where a reader finds the
+    issue to +1, or GitHub's own "New issue" button. Never a prefilled new issue."""
+    return f"https://github.com/{repo}/issues?q=" + quote(f'is:issue state:open "{python}"', safe="")
 
 
 def check(data: object) -> list[str]:
@@ -223,6 +271,15 @@ def check_upstream(data: object) -> list[str]:
     none_found = data.get("none_found")
     if not (isinstance(none_found, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in none_found)):
         problems.append("none_found isn't a list of package names")
+    repos = data.get("repos", {})
+    if not isinstance(repos, dict):
+        problems.append("repos isn't an object")
+    else:
+        for name, repo in repos.items():
+            if not (NAME.fullmatch(name or "") and build_pages.canonical(name) == name):
+                problems.append(f"repos[{name}] isn't a canonical package name")
+            elif not (isinstance(repo, str) and GITHUB_OWNER.fullmatch(repo.split("/")[0]) and safe_repo(repo)):
+                problems.append(f"repos[{name}] isn't a GitHub OWNER/NAME")
     return problems
 
 
@@ -234,8 +291,8 @@ def load_upstream(path: Path) -> dict[str, dict]:
     The page reads the global rather than taking it as a parameter because the render helpers (_way_out, _blocker,
     _packages_tables) are called from many places that all answer the same question: where is this package's 3.15
     wheel work upstream?"""
-    global UPSTREAM
-    UPSTREAM = {}
+    global UPSTREAM, REPOS
+    UPSTREAM, REPOS = {}, {}
     if not path.is_file():
         return {}
     try:
@@ -246,7 +303,7 @@ def load_upstream(path: Path) -> dict[str, dict]:
     if problems := check_upstream(data):
         print(f"::warning::build_python315_page: {path}: {'; '.join(problems[:5])}; no upstream links", file=sys.stderr)
         return {}
-    UPSTREAM = data["packages"]
+    UPSTREAM, REPOS = data["packages"], data.get("repos", {})
     return UPSTREAM
 
 
@@ -442,12 +499,18 @@ def _cell(p: dict, target: str) -> str:
 
 
 def _upstream(b: dict) -> str:
-    """The ' (upstream: OWNER/NAME#NNN)' link when the waiting package's 3.15 work has a home upstream (#314)."""
-    entry = UPSTREAM.get(b["package"])
-    if not entry or b.get("fixed_in"):
-        return ""  # a link says where to wait; a fixed_in release needs no waiting
+    """The ' (ask upstream: OWNER/NAME#NNN)' link when the waiting package's 3.15 work has a known home upstream (#314),
+    else ' (ask upstream)' to a search of its GitHub repository's open issues for "3.15" (#343), so a reader can +1 the
+    issue that's there or, from GitHub's own button on that page, open one. Never a prefilled new issue. Nothing for a
+    package with no known GitHub repository, or with a fixed_in release (that needs a newer pin, not a maintainer)."""
+    if b.get("fixed_in"):
+        return ""
     e = html.escape
-    return f' (<a href="{e(entry["url"], quote=True)}">upstream: {e(entry["upstream"])}</a>)'
+    if entry := UPSTREAM.get(b["package"]):
+        return f' (<a href="{e(entry["url"], quote=True)}">ask upstream: {e(entry["upstream"])}</a>)'
+    if repo := REPOS.get(build_pages.canonical(b["package"])):
+        return f' (<a href="{e(issue_search_url(repo, "3.15"), quote=True)}">ask upstream</a>)'
+    return ""
 
 
 def _way_out(b: dict) -> str:

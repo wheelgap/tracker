@@ -68,7 +68,7 @@ test("a result with no package checked shows the verdict and the setup, but no b
 // `configs` is the repo's list of installer settings files (null for a truncated tree), `near` what the driver's
 // configs_for() names for the file, and `files` what GitHub answers for them (a missing one fails to fetch).
 function workerCheck({
-  needs, fetch, releases = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
+  needs, fetch, releases = new Map(), sourceRepos = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
   configs = [], near = [], files = {}, result = { rows: [] },
 }) {
   const source = read("worker.mjs");
@@ -105,12 +105,13 @@ function workerCheck({
     },
     write: (py, root, path, bytes) => written.push([root, path, bytes]),
     trimProject: checkLogic.trimProject, trimReleases: checkLogic.trimReleases,
+    githubRepo: checkLogic.githubRepo, canonicalName: checkLogic.canonicalName, sourceRepos,
     ready: Promise.resolve({ py: { FS: { unlink, readFile: (path) => bytes(path.replace("/repos/1/", "")) } }, driver }),
     loaded: new Map([[repo.root, repo]]),
     post: () => {},
   };
   const made = new Function("env", `
-    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write } = env;
+    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write, githubRepo, canonicalName, sourceRepos } = env;
     let latestCheck = 7;
     class Failure extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
     ${fn("pool")}
@@ -119,16 +120,18 @@ function workerCheck({
     ${fn("workflowConfig")}
     ${fn("lookups")}
     ${fn("dropOtherProjects")}
+    ${fn("noteRepo")}
     ${fn("check")}
     ${fn("fixes")}
+    ${fn("reposFor")}
     return {
       check: (lockfile) => check(7, "/repos/1", lockfile, { pythons: ["3.14"] }),
-      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; },
+      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; }, reposFor,
     };
   `)(env);
   return {
-    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede,
-    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written,
+    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede, reposFor: made.reposFor,
+    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written, sourceRepos,
   };
 }
 
@@ -370,6 +373,25 @@ test("fixes trims newly fetched releases and reuses the trimmed releases from ch
   assert.deepEqual(JSON.parse(worker.fixed[0][1]), rows);
   await worker.fixes(rows);
   assert.equal(fetched.length, 2); // both compact lists survive for the next check's fixes
+});
+
+test("the worker keeps each looked-up package's GitHub repository from the same PyPI answers, for ask upstream", async () => {
+  const docs = {
+    "https://pypi.org/pypi/Cached_Lib/json": { info: { project_urls: { Source: "https://github.com/org/cached" } }, urls: [], releases: {} },
+    "https://pypi.org/pypi/fresh/json": { info: { project_urls: { Homepage: "https://example.org" }, home_page: "https://github.com/org/fresh" }, releases: {} },
+    "https://pypi.org/pypi/elsewhere/json": { info: { project_urls: { Source: "https://gitlab.com/org/elsewhere" } }, releases: {} },
+  };
+  const worker = workerCheck({
+    needs: { lookups: [{ name: "Cached_Lib", version: null }], total: 1 },
+    fetch: async (url) => ({ ok: true, status: 200, json: async () => structuredClone(docs[url]) }),
+  });
+  await worker.check();
+  const row = (name, gaps = ["3.15 linux-x86_64"], lookup = true) => ({ name, version: "1.0", lookup, gaps, keep: [] });
+  const rows = [row("Cached_Lib"), row("fresh"), row("elsewhere"), row("no-gap", []), row("corp-lib", ["3.15 linux-x86_64"], false)];
+  await worker.fixes(rows);
+  assert.deepEqual(Object.fromEntries(worker.sourceRepos), { "cached-lib": "org/cached", fresh: "org/fresh", elsewhere: null });
+  // Only the gap rows looked up on PyPI, and only those with a repository.
+  assert.deepEqual(worker.reposFor(rows), { "cached-lib": "org/cached", fresh: "org/fresh" });
 });
 
 test("the worker looks up what the driver names on pypi.org and hands the answers to the driver's check", async () => {

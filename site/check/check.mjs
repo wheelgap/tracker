@@ -5,7 +5,7 @@ import {
   PLATFORMS, PYTHONS, ARM_PLATFORMS, parseRepo, inputHint, pickRequestedFile, autoPick, toQuery, fromQuery, presetFromQuery, namedPresetFromQuery, withPreset,
   sortPythons, freeThreaded,
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
-  gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks,
+  gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks, knownUpstream, KNOWN_UPSTREAM_PATH,
   notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
   NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
 } from "./check-logic.mjs";
@@ -56,6 +56,19 @@ async function loadLab(result) {
     if (typeof renderShareCard === "function") renderShareCard(); // the share card names the best-known blockers first
   }
 }
+// The upstream issues about the newest Python's wheels that the tracker already knows (its own data file, same origin:
+// KNOWN_UPSTREAM_PATH), so "ask upstream" goes straight to the issue rather than a search. Fetched once; a failure
+// leaves the searches.
+let knownUpstreamLoad = null;
+function loadKnownUpstream() {
+  knownUpstreamLoad ??= fetch(new URL(KNOWN_UPSTREAM_PATH, location.href))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((doc) => {
+      state.knownUpstream = knownUpstream(doc);
+      if (state.result) renderTable();
+    })
+    .catch(() => {});
+}
 const FIX_TEXT = {
   all: (f) => `→ ${f.text}`,
   some: (f) => `→ ${f.text}`,
@@ -100,6 +113,7 @@ const state = {
   repo: null, ref: null, root: null, plan: null, detected: null, projectName: null, lockfile: null, auto: false, fileNotice: null, pythons: [], platforms: [],
   pickContext: null, subfolderPick: null,
   result: null, fixes: null, gapWheels: null, fixesDone: false, python: null, platform: null, showAll: false, truncated: false, lab: {},
+  repos: {}, knownUpstream: null,
   inputError: false, preset: null, armPreset: false, threadedCard: false,
 };
 
@@ -176,7 +190,9 @@ function onWorkerMessage({ data }) {
   }
   if (data.type === "fixes") {
     state.fixes = data.fixes;
+    state.repos = data.repos || {};
     state.fixesDone = true;
+    loadKnownUpstream();
     renderTable();
     if (typeof renderShareCard === "function") renderShareCard(); // its "newer release" line and the post's verb
   }
@@ -240,6 +256,7 @@ function runCheck() {
   if (!state.lockfile) return keepFocus(renderSetup);
   state.fixes = null;
   state.fixesDone = false;
+  state.repos = {};
   state.showAll = false;
   const fromCi = state.detected.platforms_from === "ci";
   const options = { pythons: state.pythons, platforms: state.platforms };
@@ -668,7 +685,7 @@ function renderTable() {
       );
     }
 
-    const links = fixLinks(row, f, labPkg, state.gapWheels);
+    const links = fixLinks(row, f, labPkg, state.gapWheels, { python: state.python, repos: state.repos, known: state.knownUpstream });
     const fixKids = [el("span", { text: fixText })];
     for (const link of links) {
       fixKids.push(el("span", { class: "fix-link" }, el("a", { href: link.href, rel: link.rel || "noopener", text: link.text })));

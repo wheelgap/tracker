@@ -759,18 +759,104 @@ export function validIssuesUrl(url) {
   }
 }
 
+// --- "Ask upstream" (#343): the package's GitHub repository, from its PyPI project_urls, searched for open issues
+// that mention the Python. scripts/build_python315_page.py's github_repo() and issue_search_url() follow the same rules
+// (tests/ask_upstream_cases.json checks both).
+
+// A GitHub user or organization name (older ones, such as amol-, may end in a hyphen).
+const GITHUB_OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const GITHUB_REPO_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/;
+const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/;
+// Top-level github.com paths that are site pages, not a user or organization (wheelgap's pypi._GITHUB_RESERVED_PATHS).
+const GITHUB_RESERVED = new Set([
+  "about", "apps", "collections", "contact", "enterprise", "explore", "features", "join", "login", "marketplace",
+  "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "signup", "site", "sponsors",
+  "topics", "trending", "users",
+]);
+// project_urls labels that name the source repository, normalised as PEP 753 does (punctuation and whitespace removed,
+// lowercased), in order of preference. Download last: TensorFlow links its repository only as .../tags there.
+const SOURCE_LABELS = ["source", "sourcecode", "repository", "code", "github", "homepage", "download"];
+const LABEL_DROP = /[!-/:-@[-`{-~ \t\n\r\x0b\x0c]/g;
+
+// OWNER/NAME for a repository name the links can use: GitHub's owner rule, and neither part "." or "..".
+function githubRepoName(repo) {
+  if (typeof repo !== "string") return false;
+  const parts = repo.split("/");
+  return parts.length === 2 && GITHUB_OWNER.test(parts[0]) && REPO_PART.test(parts[1]) && parts[1] !== "." && parts[1] !== "..";
+}
+
+// The package's github.com repository as OWNER/NAME, from the first project_urls entry (then home_page) under a source
+// label that is a github.com repository URL; null when none is.
+export function githubRepo(projectUrls, homePage = null) {
+  const byLabel = new Map();
+  const add = (label, url) => {
+    const key = label.replace(LABEL_DROP, "").toLowerCase();
+    if (!byLabel.has(key)) byLabel.set(key, []);
+    byLabel.get(key).push(url.trim());
+  };
+  if (projectUrls && typeof projectUrls === "object" && !Array.isArray(projectUrls)) {
+    for (const [label, url] of Object.entries(projectUrls)) if (typeof url === "string") add(label, url);
+  }
+  if (typeof homePage === "string") add("homepage", homePage);
+  for (const label of SOURCE_LABELS) {
+    for (const url of byLabel.get(label) || []) {
+      const m = /^[\x21-\x7E]+$/.test(url) ? url.match(GITHUB_REPO_URL) : null;
+      if (!m || GITHUB_RESERVED.has(m[1].toLowerCase())) continue;
+      const repo = `${m[1]}/${m[2]}`;
+      if (githubRepoName(repo)) return repo;
+    }
+  }
+  return null;
+}
+
+// GitHub's search of the repository's open issues that mention the Python: where to +1 the issue that asks, or open
+// one with GitHub's own button. Never a prefilled new issue.
+export function issueSearchUrl(repo, python) {
+  return `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open "${python}"`)}`;
+}
+
+// The upstream issues the tracker already knows for Python 3.15 (data/python-3.15-upstream.json's packages, which the
+// page fetches from KNOWN_UPSTREAM_PATH), by canonical name, keeping only links to a GitHub issue or pull request.
+export const KNOWN_UPSTREAM_PATH = "../data/python-3.15-upstream.json";
+const KNOWN_ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/(issues|pull)\/[1-9][0-9]{0,9}$/;
+export function knownUpstream(doc) {
+  const out = {};
+  const packages = doc?.packages;
+  if (!packages || typeof packages !== "object" || Array.isArray(packages)) return out;
+  for (const [name, entry] of Object.entries(packages)) {
+    if (typeof entry?.url === "string" && KNOWN_ISSUE_URL.test(entry.url)) out[canonicalName(name)] = entry.url;
+  }
+  return out;
+}
+
+// The "ask upstream" link for a package: the known Python 3.15 issue when the tracker has one and the page shows 3.15,
+// else the search of its GitHub repository (`repos`: canonical name -> OWNER/NAME, from the worker); null without one.
+export function askUpstream(name, python, repos = null, known = null) {
+  const key = canonicalName(name || "");
+  if (!key || !python) return null;
+  if (python === "3.15" && known?.[key] && KNOWN_ISSUE_URL.test(known[key])) {
+    return { text: "ask upstream", href: known[key], rel: "noopener nofollow" };
+  }
+  const repo = repos?.[key];
+  return githubRepoName(repo) ? { text: "ask upstream", href: issueSearchUrl(repo, python), rel: "noopener nofollow" } : null;
+}
+
 // The links under a row's Fix text when no release fixes it (`none` or `loses`) and no gap wheel fills it: the
-// package's tracker page when the tracker has it, and its maintainers' issue tracker when that's known and valid.
-// `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets none.
-export function fixLinks(row, f, trackerPkg = null, gapWheels = null) {
+// package's tracker page when the tracker has it, and where to ask its maintainers: "ask upstream" (askUpstream():
+// `upstream` is {python, repos, known}) when its GitHub repository is known, else its issue tracker when that's known
+// and valid. `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets
+// none.
+export function fixLinks(row, f, trackerPkg = null, gapWheels = null, upstream = null) {
   if (!row || !f || row.lookup === false) return [];
   if (f.kind !== "none" && f.kind !== "loses") return [];
   if (gapWheels && gapWheelFixText(row, gapWheels)) return [];
   const links = [];
   const name = canonicalName(row.name || "");
   if (trackerPkg?.ok === true && name) links.push({ text: "coverage and build results", href: `../p/${name}/` });
+  const ask = upstream ? askUpstream(row.name, upstream.python, upstream.repos, upstream.known) : null;
   const issuesUrl = trackerPkg?.issues_url;
-  if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
+  if (ask) links.push(ask);
+  else if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
   return links;
 }
 

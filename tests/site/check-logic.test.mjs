@@ -6,6 +6,7 @@ import {
   cliCommand, packageCliCommand, projectNameFromMetadata, metadataFiles, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, tileText, missedText, privateText, badgeMarkdown, trimProject, trimReleases,
   fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer,
+  githubRepo, issueSearchUrl, knownUpstream, askUpstream,
 } from "../../site/check/check-logic.mjs";
 import {
   NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardPythonName, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
@@ -1887,4 +1888,66 @@ test("the card's size, colours and logo are the link-preview cards' and the favi
     const path = page.match(new RegExp(`^const ${name} = "([^"]+)";`, "m"))[1];
     assert.ok(favicon.includes(`d="${path}"`), name);
   }
+});
+
+// "Ask upstream" (#343): the same cases scripts/build_python315_page.py's tests read, so the pages and the checker agree.
+const ASK_CASES = JSON.parse(fs.readFileSync(new URL("../ask_upstream_cases.json", import.meta.url), "utf8"));
+
+test("githubRepo reads a package's source URLs as the 3.15 pages do", () => {
+  for (const c of ASK_CASES.repos) {
+    assert.equal(githubRepo(c.project_urls, c.home_page), c.repo, JSON.stringify(c));
+  }
+  assert.equal(githubRepo(["https://github.com/a/b"]), null);
+  assert.equal(githubRepo({ Source: 3 }), null);
+});
+
+test("issueSearchUrl asks GitHub for open issues that mention the Python, as the 3.15 pages do", () => {
+  for (const c of ASK_CASES.searches) assert.equal(issueSearchUrl(c.repo, c.python), c.url);
+});
+
+test("askUpstream links the known 3.15 issue, else the repository's search, else nothing", () => {
+  const known = knownUpstream({
+    packages: {
+      onnxruntime: { url: "https://github.com/microsoft/onnxruntime/issues/33271" },
+      Bad_Link: { url: "https://github.com/a/b/issues/new?title=x" },
+      other: { url: "javascript:alert(1)" },
+    },
+  });
+  assert.deepEqual(known, { onnxruntime: "https://github.com/microsoft/onnxruntime/issues/33271" });
+  const repos = { onnxruntime: "microsoft/onnxruntime", "windows-curses": "zephyrproject-rtos/windows-curses" };
+  assert.deepEqual(askUpstream("onnxruntime", "3.15", repos, known),
+    { text: "ask upstream", href: "https://github.com/microsoft/onnxruntime/issues/33271", rel: "noopener nofollow" });
+  // The known issue is about 3.15: on another Python, the search for that Python.
+  assert.equal(askUpstream("onnxruntime", "3.14", repos, known).href,
+    "https://github.com/microsoft/onnxruntime/issues?q=is%3Aissue%20state%3Aopen%20%223.14%22");
+  assert.equal(askUpstream("onnxruntime", "3.15t", repos, known).href,
+    "https://github.com/microsoft/onnxruntime/issues?q=is%3Aissue%20state%3Aopen%20%223.15t%22");
+  assert.equal(askUpstream("Windows_Curses", "3.15", repos, known).href,
+    "https://github.com/zephyrproject-rtos/windows-curses/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22");
+  assert.equal(askUpstream("no-repo", "3.15", repos, known), null);
+  assert.equal(askUpstream("x", "3.15", { x: "../evil" }, null), null);
+  assert.equal(askUpstream("x", "3.15", { x: "a/b/c" }, null), null);
+  assert.equal(askUpstream("x", "3.15", null, null), null);
+  assert.equal(askUpstream("onnxruntime", "3.15", null, { onnxruntime: "https://evil.example/" }), null);
+  assert.equal(knownUpstream(null).constructor, Object);
+  assert.deepEqual(knownUpstream({ packages: [] }), {});
+});
+
+test("fixLinks puts ask upstream in place of the issue tracker when the repository is known, and only without a fix", () => {
+  const row = { name: "demo-pkg", version: "1.0", gaps: ["3.15 linux-x86_64"], lookup: true };
+  const none = { kind: "none", text: "no newer release has a wheel" };
+  const tracker = { ok: true, issues_url: "https://github.com/org/demo/issues" };
+  const upstream = { python: "3.15", repos: { "demo-pkg": "org/demo" }, known: null };
+  assert.deepEqual(fixLinks(row, none, tracker, null, upstream), [
+    { text: "coverage and build results", href: "../p/demo-pkg/" },
+    { text: "ask upstream", href: "https://github.com/org/demo/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22", rel: "noopener nofollow" },
+  ]);
+  // No repository known: the issue tracker, as before.
+  assert.deepEqual(fixLinks(row, none, tracker, null, { python: "3.15", repos: {}, known: null })[1],
+    { text: "ask the maintainers", href: "https://github.com/org/demo/issues", rel: "noopener nofollow" });
+  // A newer release fixes it, or a private index's package: nothing to ask.
+  assert.deepEqual(fixLinks(row, { kind: "all", text: "1.1" }, tracker, null, upstream), []);
+  assert.deepEqual(fixLinks({ ...row, lookup: false }, none, tracker, null, upstream), []);
+  // Never a prefilled new issue.
+  for (const link of fixLinks(row, none, tracker, null, upstream)) assert.ok(!link.href.includes("/issues/new"));
 });

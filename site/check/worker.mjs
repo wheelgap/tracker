@@ -4,7 +4,7 @@
 // Messages in: {id, type: "load", repo} | {id, type: "check", lockfile, options}. Out: {id, type, ...}.
 
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
-import { rawUrl, trimProject, trimReleases, projectNameFromMetadata, metadataFiles, pickRequestedFile } from "./check-logic.mjs";
+import { rawUrl, trimProject, trimReleases, projectNameFromMetadata, metadataFiles, pickRequestedFile, githubRepo, canonicalName } from "./check-logic.mjs";
 
 // The wheelgap release the page runs; tests/test_check_driver.py tests driver.py against the same one.
 // When this changes, re-read what that release's pypi._fill_json_data, pypi._newest_matching, pypi._sha256,
@@ -28,6 +28,13 @@ let ready = null; // the driver module, once Pyodide and wheelgap are in
 let latestLoad = null; // the id of the newest load asked for: an older one that finishes later is dropped
 const loaded = new Map(); // by root folder: the loaded repo {owner, name, ref, root, fetched}; only the newest is kept
 const releases = new Map(); // PyPI release lists by name, kept across checks
+// Each looked-up package's GitHub repository (OWNER/NAME, or null), by canonical name, from the same PyPI answers:
+// the page's "ask upstream" links (#343). Kept across checks, like the release lists.
+const sourceRepos = new Map();
+function noteRepo(name, doc) {
+  const info = doc?.info;
+  if (info && !sourceRepos.has(canonicalName(name))) sourceRepos.set(canonicalName(name), githubRepo(info.project_urls, info.home_page));
+}
 
 const post = (msg) => self.postMessage(msg);
 
@@ -319,6 +326,7 @@ async function check(id, root, lockfile, options) {
         if (r.ok) {
           const doc = trimProject(await r.json());
           fetched[key] = doc;
+          noteRepo(l.name, doc);
           // A project's JSON (a range's lookup) has the release list fixes() asks PyPI for, so it's kept for that.
           // A pinned release's JSON has no release list: kept, it would stop fixes() from ever fetching one.
           if (!l.version && doc?.releases && !releases.has(l.name)) releases.set(l.name, doc.releases);
@@ -355,8 +363,11 @@ async function fixes(id, rows) {
   await pool(todo, 6, async (n) => {
     try {
       const r = await fetch(`https://pypi.org/pypi/${encodeURIComponent(n)}/json`);
-      if (r.ok) releases.set(n, trimReleases((await r.json()).releases ?? null));
-      else if (r.status === 404) releases.set(n, null);
+      if (r.ok) {
+        const doc = await r.json();
+        releases.set(n, trimReleases(doc?.releases ?? null));
+        noteRepo(n, doc);
+      } else if (r.status === 404) releases.set(n, null);
     } catch {
       // network trouble: not cached
     }
@@ -364,6 +375,16 @@ async function fixes(id, rows) {
   const have = Object.fromEntries(names.filter((n) => releases.get(n)).map((n) => [n, releases.get(n)]));
   if (id !== latestCheck) return {};
   return JSON.parse(driver.fixes(JSON.stringify(have), JSON.stringify(wanted)));
+}
+
+// The GitHub repositories known for the gap rows' packages (only those looked up on PyPI), for "ask upstream".
+function reposFor(rows) {
+  const out = {};
+  for (const r of rows) {
+    const repo = r.lookup && r.gaps.length ? sourceRepos.get(canonicalName(r.name)) : null;
+    if (repo) out[canonicalName(r.name)] = repo;
+  }
+  return out;
 }
 
 async function fetchGapWheels() {
@@ -421,7 +442,7 @@ self.onmessage = async ({ data }) => {
         } catch {
           // a failed lookup leaves those rows "not looked up"; the result above stands
         }
-        post({ id, type: "fixes", fixes: found });
+        post({ id, type: "fixes", fixes: found, repos: reposFor(result.rows) });
         const gap = await gapWheels(id, await pendingList).catch(() => null);
         if (gap && latestCheck === id) post({ id, type: "gap-wheels", gapWheels: gap });
       }

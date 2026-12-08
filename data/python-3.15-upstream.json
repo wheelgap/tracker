@@ -49,5 +49,34 @@
     "dukpy",
     "outlines-core",
     "tensorflow"
-  ]
+  ],
+  "repos": {
+    "copilotkit": "CopilotKit/CopilotKit",
+    "crewai": "crewAIInc/crewAI",
+    "dukpy": "amol-/dukpy",
+    "fastuuid": "thedrow/fastuuid",
+    "google-re2": "google/re2",
+    "graphifyy": "Graphify-Labs/graphify",
+    "graphrag": "microsoft/graphrag",
+    "h5py": "h5py/h5py",
+    "nccl-extensions": "NVIDIA/nccl-extensions",
+    "nccl4py": "NVIDIA/nccl",
+    "nvidia-cudnn-frontend": "NVIDIA/cudnn-frontend",
+    "nvidia-cutlass-dsl-libs-cu12": "NVIDIA/cutlass",
+    "nvidia-cutlass-dsl-libs-cu13": "NVIDIA/cutlass",
+    "nvtx": "NVIDIA/NVTX",
+    "onnxruntime": "microsoft/onnxruntime",
+    "outlines-core": "dottxt-ai/outlines-core",
+    "pyclipper": "fonttools/pyclipper",
+    "pymeshlab": "cnr-isti-vclab/PyMeshLab",
+    "quadrants": "Genesis-Embodied-AI/quadrants",
+    "ray": "ray-project/ray",
+    "scikit-image": "scikit-image/scikit-image",
+    "tensorflow": "tensorflow/tensorflow",
+    "unsloth": "unslothai/unsloth",
+    "vllm": "vllm-project/vllm",
+    "web-py": "webpy/webpy",
+    "windows-curses": "zephyrproject-rtos/windows-curses",
+    "xgrammar": "mlc-ai/xgrammar"
+  }
 }
