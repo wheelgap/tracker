@@ -52,7 +52,7 @@
   </nav>
   <header class="wrap" id="page_content">
     <h1>Will your Python project install everywhere?</h1>
-    <p class="lede">Paste a GitHub repository. wheelgap reads its lockfile (or its requirements.txt or pyproject.toml), works out the platforms you ship to from your CI and Dockerfiles, and shows every dependency with no prebuilt wheel there (so it's compiled from source, or can't be installed) with the release that fixes it.</p>
+    <p class="lede">Paste a GitHub repository, or drop a private project's lockfile. wheelgap reads its lockfile (or its requirements.txt or pyproject.toml), works out the platforms you ship to from your CI and Dockerfiles, and shows every dependency with no prebuilt wheel there (so it's compiled from source, or can't be installed) with the release that fixes it.</p>
     <form class="search repo-form" id="form">
       <label for="repo" class="visually-hidden">GitHub repository</label>
       <input id="repo" name="repo" placeholder="owner/repo or a GitHub URL" autocomplete="off" autocapitalize="off" spellcheck="false" required>
@@ -60,6 +60,11 @@
     </form>
     <p class="examples">Try <button type="button" data-repo="fastapi/full-stack-fastapi-template">fastapi/full-stack-fastapi-template</button> <button type="button" data-repo="karpathy/nanochat">karpathy/nanochat</button> <button type="button" data-repo="browser-use/browser-use">browser-use/browser-use</button></p>
     <p class="examples presets">Migration preset: <button type="button" class="chip shortcut" id="preset-arm" aria-pressed="false" title="Check Linux ARM64, Alpine ARM64, and Apple silicon at the repo's Python">Moving to ARM?</button></p>
+    <div class="drop" id="drop">
+      <p><strong>Private project?</strong> Drop its <code>uv.lock</code>, <code>pylock.toml</code>, <code>poetry.lock</code>, <code>pdm.lock</code>, <code>requirements.txt</code> or <code>pyproject.toml</code> on this page (a lockfile can bring the <code>pyproject.toml</code> beside it), or
+        <input type="file" id="drop-file" class="visually-hidden" multiple accept=".lock,.toml,.txt"><label for="drop-file" class="action">choose a file</label></p>
+      <p class="note">The file is read in your browser and never uploaded. As for a repo, only package names (and pinned versions) leave it: to look them up on PyPI, unless the file names another index, and in this site's data.</p>
+    </div>
     <p class="meta" id="status" role="status" aria-live="polite">Runs in your browser: Python loads (about 10 MB, once) when you click the box or an example.</p>
   </header>
 
@@ -169,7 +174,7 @@
 
   <footer class="wg-footer">
     <div class="wg-footer-inner">
-      <p>Runs in your browser: Python and wheelgap load from jsDelivr and PyPI, the repo's files come straight from GitHub, and release lists from PyPI, which is also asked for each package's files when the repo's file doesn't list them (a requirements.txt or pyproject.toml, say). Nothing goes through a server of ours, and only public repos can be read. The first check downloads about 10 MB, cached after that. <a href="../">Wheel coverage of the top 5,000 packages</a> · <a href="https://github.com/wheelgap/tracker/tree/main/site/check">Source</a> · <a href="https://github.com/wheelgap/wheelgap/issues/new?template=bug_report.yml">Report a wrong result</a></p>
+      <p>Runs in your browser: Python and wheelgap load from jsDelivr and PyPI, the repo's files come straight from GitHub, and release lists from PyPI, which is also asked for each package's files when the repo's file doesn't list them (a requirements.txt or pyproject.toml, say). Nothing goes through a server of ours, and only public repos can be read: a file you drop is read in your browser and never uploaded. The first check downloads about 10 MB, cached after that. <a href="../">Wheel coverage of the top 5,000 packages</a> · <a href="https://github.com/wheelgap/tracker/tree/main/site/check">Source</a> · <a href="https://github.com/wheelgap/wheelgap/issues/new?template=bug_report.yml">Report a wrong result</a></p>
       <nav class="wg-footer-nav" aria-label="wheelgap sites">
         <a class="wg-brand" href="/"><svg class="wg-mark" viewBox="0 0 64 64" width="20" height="20" aria-hidden="true" focusable="false"><path class="wg-mark-wheel" fill="#1f4e79" d="M56.72,18.85 A28,28 0 1 1 45.15,7.28 L39.98,16.99 A17,17 0 1 0 47.01,24.02 Z"/><path class="wg-mark-gap" fill="#f2a900" d="M50.86,6.99 A28,28 0 0 1 58.41,14.54 L49.29,20.69 A17,17 0 0 0 44.71,16.11 Z"/><circle class="wg-mark-wheel" fill="#1f4e79" cx="32" cy="32" r="6"/></svg><span>wheelgap</span></a>
         <a href="/tracker/check/">Check a repo</a>

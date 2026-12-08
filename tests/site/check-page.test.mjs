@@ -68,8 +68,8 @@ test("a result with no package checked shows the verdict and the setup, but no b
 // `configs` is the repo's list of installer settings files (null for a truncated tree), `near` what the driver's
 // configs_for() names for the file, and `files` what GitHub answers for them (a missing one fails to fetch).
 function workerCheck({
-  needs, fetch, releases = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
-  configs = [], near = [], files = {}, result = { rows: [] },
+  needs, fetch, releases = new Map(), sourceRepos = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
+  configs = [], near = [], files = {}, result = { rows: [] }, local = null,
 }) {
   const source = read("worker.mjs");
   const fn = (name) => {
@@ -93,7 +93,9 @@ function workerCheck({
     check: (...args) => { checked.push(args); return JSON.stringify(result); },
     fixes: (...args) => { fixed.push(args); return "{}"; },
   };
-  const repo = { root: "/repos/1", ref: "HEAD", fetched: new Set(fetched), configs };
+  // `local`: dropped files (#332), name -> text, read from the page's copy instead of GitHub.
+  const repo = { root: "/repos/1", ref: "HEAD", fetched: new Set(fetched), configs,
+    local: local && new Map(Object.entries(local).map(([name, text]) => [name, new TextEncoder().encode(text)])) };
   const env = {
     fetch, releases, MAX_LOOKUPS: 300, MAX_FIX_LOOKUPS: 80, CONFIG_NAMES: ["uv.toml", "pyproject.toml", "pdm.toml"],
     rawUrl: (r, ref, path) => `raw:${ref}:${path}`,
@@ -105,30 +107,34 @@ function workerCheck({
     },
     write: (py, root, path, bytes) => written.push([root, path, bytes]),
     trimProject: checkLogic.trimProject, trimReleases: checkLogic.trimReleases,
+    githubRepo: checkLogic.githubRepo, canonicalName: checkLogic.canonicalName, sourceRepos,
     ready: Promise.resolve({ py: { FS: { unlink, readFile: (path) => bytes(path.replace("/repos/1/", "")) } }, driver }),
     loaded: new Map([[repo.root, repo]]),
     post: () => {},
   };
   const made = new Function("env", `
-    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write } = env;
+    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write, githubRepo, canonicalName, sourceRepos } = env;
     let latestCheck = 7;
     class Failure extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
     ${fn("pool")}
+    ${fn("readFile")}
     ${fn("configsJson")}
     ${fn("fetchConfigs")}
     ${fn("workflowConfig")}
     ${fn("lookups")}
     ${fn("dropOtherProjects")}
+    ${fn("noteRepo")}
     ${fn("check")}
     ${fn("fixes")}
+    ${fn("reposFor")}
     return {
       check: (lockfile) => check(7, "/repos/1", lockfile, { pythons: ["3.14"] }),
-      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; },
+      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; }, reposFor,
     };
   `)(env);
   return {
-    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede,
-    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written,
+    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede, reposFor: made.reposFor,
+    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written, sourceRepos,
   };
 }
 
@@ -372,6 +378,25 @@ test("fixes trims newly fetched releases and reuses the trimmed releases from ch
   assert.equal(fetched.length, 2); // both compact lists survive for the next check's fixes
 });
 
+test("the worker keeps each looked-up package's GitHub repository from the same PyPI answers, for ask upstream", async () => {
+  const docs = {
+    "https://pypi.org/pypi/Cached_Lib/json": { info: { project_urls: { Source: "https://github.com/org/cached" } }, urls: [], releases: {} },
+    "https://pypi.org/pypi/fresh/json": { info: { project_urls: { Homepage: "https://example.org" }, home_page: "https://github.com/org/fresh" }, releases: {} },
+    "https://pypi.org/pypi/elsewhere/json": { info: { project_urls: { Source: "https://gitlab.com/org/elsewhere" } }, releases: {} },
+  };
+  const worker = workerCheck({
+    needs: { lookups: [{ name: "Cached_Lib", version: null }], total: 1 },
+    fetch: async (url) => ({ ok: true, status: 200, json: async () => structuredClone(docs[url]) }),
+  });
+  await worker.check();
+  const row = (name, gaps = ["3.15 linux-x86_64"], lookup = true) => ({ name, version: "1.0", lookup, gaps, keep: [] });
+  const rows = [row("Cached_Lib"), row("fresh"), row("elsewhere"), row("no-gap", []), row("corp-lib", ["3.15 linux-x86_64"], false)];
+  await worker.fixes(rows);
+  assert.deepEqual(Object.fromEntries(worker.sourceRepos), { "cached-lib": "org/cached", fresh: "org/fresh", elsewhere: null });
+  // Only the gap rows looked up on PyPI, and only those with a repository.
+  assert.deepEqual(worker.reposFor(rows), { "cached-lib": "org/cached", fresh: "org/fresh" });
+});
+
 test("the worker looks up what the driver names on pypi.org and hands the answers to the driver's check", async () => {
   const urls = [];
   const fetch = async (url) => {
@@ -577,6 +602,101 @@ test("a requirements include ending in .py stays available through the check", a
   assert.equal(worker.checked.length, 1);
 });
 
+test("a dropped file and its pyproject.toml are read from the page's copy: GitHub is never asked, PyPI only for lookups", async () => {
+  const urls = [];
+  const fetch = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ info: {}, urls: [] }) };
+  };
+  const worker = workerCheck({
+    needs: { lookups: [{ name: "numpy", version: "2.3.4" }], total: 1 }, fetch, lockfile: "requirements.txt", fetched: [],
+    configs: ["pyproject.toml"], near: ["pyproject.toml"],
+    local: { "requirements.txt": "numpy==2.3.4\n", "pyproject.toml": "[project]\nname = \"acme\"\n" },
+  });
+  await worker.check();
+  assert.deepEqual(worker.requested, [], "nothing is fetched from GitHub");
+  assert.deepEqual(urls, ["https://pypi.org/pypi/numpy/2.3.4/json"]);
+  const text = (bytes) => new TextDecoder().decode(bytes);
+  assert.deepEqual(worker.written.map(([root, path, bytes]) => [root, path, text(bytes)]), [
+    ["/repos/1", "requirements.txt", "numpy==2.3.4\n"],
+    ["/repos/1", "pyproject.toml", "[project]\nname = \"acme\"\n"],
+  ]);
+  assert.equal(worker.checked.length, 1);
+});
+
+test("a dropped file's include, which wasn't dropped, fails by its name instead of being fetched", async () => {
+  const worker = workerCheck({
+    needs: { error: "base.txt is not on disk", kind: "include", path: "base.txt" },
+    fetch: async () => assert.fail("no lookup was asked for"), fetched: [], local: { "requirements.txt": "-r base.txt\n" },
+  });
+  await assert.rejects(worker.check(), (e) => e.kind === "file"
+    && e.message === "base.txt is needed too, and this page reads only the file dropped (and a pyproject.toml beside it). Run uvx wheelgap in your checkout instead.");
+  assert.deepEqual(worker.requested, []);
+  assert.equal(worker.checked.length, 0);
+});
+
+test("dropped files are planned and detected as a repo with only those files, and replace the loaded repo", async () => {
+  const source = read("worker.mjs");
+  const fn = (name) => source.match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, "ms"))[0];
+  const calls = [];
+  const written = new Map();
+  const driver = {
+    plan: (names) => { calls.push(["plan", JSON.parse(names)]); return JSON.stringify({ lockfiles: [{ path: "uv.lock", offline: true }], workflows: [], dockerfiles: [], configs: ["pyproject.toml"] }); },
+    detect: (root) => { calls.push(["detect", root, [...written.keys()]]); return JSON.stringify({ pythons: ["3.15"], platforms: ["linux-x86_64"], found: [], unreadable: [] }); },
+  };
+  const py = {
+    FS: { mkdirTree: (path) => calls.push(["mkdir", path]), writeFile: (path, bytes) => written.set(path, bytes) },
+    pyimport: () => ({ rmtree: { callKwargs: (root) => calls.push(["forget", root]) } }),
+  };
+  const loaded = new Map([["/repos/3", { root: "/repos/3" }]]);
+  const env = { ready: Promise.resolve({ py, driver }), loaded };
+  const made = new Function("env", `
+    const { ready, loaded } = env;
+    let latestLoad = 7;
+    class Failure extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
+    ${fn("forget")}
+    ${fn("loadLocal")}
+    return { loadLocal, supersede: () => { latestLoad = 8; } };
+  `)(env);
+  const lock = new TextEncoder().encode("version = 1\n");
+  const result = await made.loadLocal([{ name: "uv.lock", bytes: lock }, { name: "pyproject.toml", bytes: new Uint8Array() }], 7);
+  assert.deepEqual(calls, [
+    ["plan", ["uv.lock", "pyproject.toml"]],
+    ["mkdir", "/repos/7/.git"],
+    ["detect", "/repos/7", []], // no file of the project is on disk yet: nothing in it is read for targets
+    ["forget", "/repos/3"],
+  ]);
+  assert.deepEqual({ ...result, plan: undefined, detected: undefined }, {
+    plan: undefined, detected: undefined, truncated: false, ref: null, root: "/repos/7", fileInTree: true, projectName: null,
+  });
+  const repo = loaded.get("/repos/7");
+  assert.deepEqual([...loaded.keys()], ["/repos/7"]);
+  assert.deepEqual(repo.configs, ["pyproject.toml"]);
+  assert.equal(repo.local.get("uv.lock"), lock);
+  assert.deepEqual([...repo.fetched], [], "each file is written when a check reads it, as a repo's is fetched then");
+  // A newer drop or repo while this one was loading: this one is dropped.
+  made.supersede();
+  await assert.rejects(made.loadLocal([{ name: "uv.lock", bytes: lock }], 9), (e) => e.kind === "stale");
+  assert.deepEqual([...loaded.keys()], ["/repos/7"]);
+});
+
+test("the drop zone sits under the repo box and its examples, says the file isn't uploaded, and feeds the same check", () => {
+  const html = read("index.html");
+  const drop = html.match(/id="preset-arm"[^\n]*\n\s*<div class="drop" id="drop">([\s\S]*?)<\/div>\s*<p class="meta" id="status"/);
+  assert.ok(drop, "under the repo box's examples and preset, above the status line that reports its check");
+  assert.match(drop[1], /<input type="file" id="drop-file" class="visually-hidden" multiple accept="\.lock,\.toml,\.txt"><label for="drop-file" class="action">choose a file<\/label>/);
+  assert.match(drop[1], /never uploaded/);
+  // Honest about what does leave: names go to PyPI (a requirements file's internal names too) unless it names an index.
+  assert.match(drop[1], /only package names \(and pinned versions\) leave it: to look them up on PyPI, unless the file names another index/);
+  for (const name of ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "requirements.txt", "pyproject.toml"]) assert.ok(drop[1].includes(`<code>${name}</code>`), name);
+  const source = read("check.mjs");
+  assert.match(source, /startWorker\(\)\.postMessage\(\{ id: \+\+seq, type: "load-local", files \}/);
+  assert.match(source, /const picked = droppedFiles\(/);
+  // No upload anywhere: the page's CSP still lets it reach only the hosts a repo check uses.
+  assert.match(html, /connect-src 'self' https:\/\/cdn\.jsdelivr\.net\/pyodide\/v[\d.]+\/full\/ https:\/\/pypi\.org https:\/\/files\.pythonhosted\.org https:\/\/api\.github\.com https:\/\/raw\.githubusercontent\.com https:\/\/wheelgap\.github\.io\/wheels\/data\/gap-wheels\.json;/);
+  assert.match(read("worker.mjs"), /\} else if \(type === "load-local"\) \{\n\s+latestLoad = id;\n\s+latestCheck = null;\n\s+post\(\{ id, type: "loaded", \.\.\.\(await loadLocal\(data\.files, id\)\) \}\);/);
+});
+
 test("requirements includes stay marked on repeat checks and shared cached reads, without marking a plain file", async () => {
   for (const option of ["-r", "-c"]) {
     const worker = workerCheck({
@@ -737,7 +857,7 @@ test("the badge is a small static image on the page's own origin, offered as Mar
   // The default is what a visit with the repo alone checks by itself: autoPick() over the repo's own files, never
   // one a blob link or ?lock= added (`added`), so the link keeps lock= for that file; none when it would ask which.
   // With what the page knows of the root (autoPick()'s ctx, #238), so a repo it would ask about gets no default.
-  assert.match(page, /\$\("badge-md"\)\.textContent = badgeMarkdown\(state\.repo, r\.lockfile, autoPick\(state\.plan\.lockfiles\.filter\(\(l\) => !l\.added\), null, state\.pickContext \?\? \{\}\)\.lock\?\.path \?\? null\);/);
+  assert.match(page, /\$\("badge-md"\)\.textContent = state\.local \? "" : badgeMarkdown\(state\.repo, r\.lockfile, autoPick\(state\.plan\.lockfiles\.filter\(\(l\) => !l\.added\), null, state\.pickContext \?\? \{\}\)\.lock\?\.path \?\? null\);/);
   const repoFiles = [{ path: "pyproject.toml", offline: false }];
   const added = { path: "requirements/default.txt", offline: false, added: true };
   const defaultOf = (lockfiles) => checkLogic.autoPick(lockfiles.filter((l) => !l.added), null).lock?.path ?? null;
@@ -1908,7 +2028,7 @@ test("showInputError builds package and other-host hints as DOM nodes inside the
   assert.match(source, /if \(!repo\) return showInputError\(text\);/);
   assert.match(source, /if \(rawRepo\) \{\n\s+\$\("repo"\)\.value = rawRepo;\n\s+showInputError\(rawRepo\);/);
   assert.match(source, /if \(data\.id === undefined \? !state\.inputError : data\.id === seq\) status\(/);
-  assert.match(source, /if \(!state\.repo && !state\.inputError\) status\(`Ready\./);
+  assert.match(source, /if \(!state\.repo && !state\.local && !state\.inputError\) status\(`Ready\./);
   assert.match(source, /function start\(repo, query = null\) \{\n\s+state\.inputError = false;/);
 });
 

@@ -5,9 +5,10 @@ import {
   PLATFORMS, PYTHONS, ARM_PLATFORMS, parseRepo, inputHint, pickRequestedFile, autoPick, toQuery, fromQuery, presetFromQuery, namedPresetFromQuery, withPreset,
   sortPythons, freeThreaded,
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
-  gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks,
+  gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks, knownUpstream, KNOWN_UPSTREAM_PATH,
   notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
   NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
+  CHECK_URL, droppedFiles, droppedPick, projectNameFromMetadata,
 } from "./check-logic.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,7 @@ const NAMES = Object.fromEntries(PLATFORMS);
 const STATUS_TEXT = { wheel: "✓", source: "source", missing: "can't install", unknown: "unknown", "n/a": "–" };
 const STAGES = {
   python: "Starting Python in your browser (about 10 MB the first time)…",
+  local: "Reading the file, in your browser…",
   wheelgap: "Installing wheelgap…",
   tree: "Listing the repository's files on GitHub…",
   files: "Reading its workflows and Dockerfiles…",
@@ -56,6 +58,19 @@ async function loadLab(result) {
     if (typeof renderShareCard === "function") renderShareCard(); // the share card names the best-known blockers first
   }
 }
+// The upstream issues about the newest Python's wheels that the tracker already knows (its own data file, same origin:
+// KNOWN_UPSTREAM_PATH), so "ask upstream" goes straight to the issue rather than a search. Fetched once; a failure
+// leaves the searches.
+let knownUpstreamLoad = null;
+function loadKnownUpstream() {
+  knownUpstreamLoad ??= fetch(new URL(KNOWN_UPSTREAM_PATH, location.href))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((doc) => {
+      state.knownUpstream = knownUpstream(doc);
+      if (state.result) renderTable();
+    })
+    .catch(() => {});
+}
 const FIX_TEXT = {
   all: (f) => `→ ${f.text}`,
   some: (f) => `→ ${f.text}`,
@@ -91,7 +106,7 @@ function startWorker() {
   };
   worker.onmessageerror = () => workerFailed("The checker sent something the page couldn't read. Reload the page to try again.");
   worker.onmessage = onWorkerMessage;
-  if (!state.repo && !state.inputError) status(STAGES.python);
+  if (!state.repo && !state.local && !state.inputError) status(STAGES.python);
   return worker;
 }
 let seq = 0;
@@ -100,8 +115,11 @@ const state = {
   repo: null, ref: null, root: null, plan: null, detected: null, projectName: null, lockfile: null, auto: false, fileNotice: null, pythons: [], platforms: [],
   pickContext: null, subfolderPick: null,
   result: null, fixes: null, gapWheels: null, fixesDone: false, python: null, platform: null, showAll: false, truncated: false, lab: {},
+  repos: {}, knownUpstream: null,
   inputError: false, preset: null, armPreset: false, threadedCard: false,
+  local: null, // a dropped file's check (#332): {input, name}, the file checked and its pyproject.toml's project name
 };
+
 
 function status(content, error = false) {
   if (Array.isArray(content)) $("status").replaceChildren(...content);
@@ -154,7 +172,7 @@ function onWorkerMessage({ data }) {
   }
   if (data.type === "ready") {
     wheelgapVersion = data.wheelgap;
-    if (!state.repo && !state.inputError) status(`Ready. wheelgap ${data.wheelgap} is running in your browser.`);
+    if (!state.repo && !state.local && !state.inputError) status(`Ready. wheelgap ${data.wheelgap} is running in your browser.`);
     return;
   }
   if (data.id !== undefined && data.id !== seq) return; // an answer to a request the page has moved on from
@@ -176,7 +194,9 @@ function onWorkerMessage({ data }) {
   }
   if (data.type === "fixes") {
     state.fixes = data.fixes;
+    state.repos = data.repos || {};
     state.fixesDone = true;
+    loadKnownUpstream();
     renderTable();
     if (typeof renderShareCard === "function") renderShareCard(); // its "newer release" line and the post's verb
   }
@@ -185,6 +205,7 @@ function onWorkerMessage({ data }) {
 function start(repo, query = null) {
   state.inputError = false;
   state.threadedCard = false; // a new repo's card starts on the newest Python again
+  state.local = null;
   state.repo = repo;
   state.query = query;
   state.result = null;
@@ -194,6 +215,38 @@ function start(repo, query = null) {
   $("repo").value = `${repo.owner}/${repo.name}${repo.ref ? `@${repo.ref}` : ""}`;
   status(wheelgapVersion ? STAGES.tree : STAGES.python);
   startWorker().postMessage({ id: ++seq, type: "load", repo, file: query?.lockfile || repo.file || null });
+}
+
+// A dropped or picked file (#332): read here, handed to the worker, and checked as the same file in a repo with no
+// workflows or Dockerfiles. It's never uploaded: only the package lookups a check makes leave the browser.
+async function startLocal(fileList) {
+  const picked = droppedFiles([...fileList].map((f) => ({ name: f.name, size: f.size })));
+  if (picked.error) {
+    state.inputError = true; // like showInputError(): start-up progress mustn't replace it
+    return status(picked.error, true);
+  }
+  let files;
+  try {
+    files = await Promise.all([...fileList].map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+  } catch {
+    state.inputError = true;
+    return status("Couldn't read that file. Try dropping it again.", true);
+  }
+  const pyproject = files.find((f) => f.name === "pyproject.toml");
+  const name = pyproject ? projectNameFromMetadata("pyproject.toml", new TextDecoder().decode(pyproject.bytes)) : null;
+  state.inputError = false;
+  state.threadedCard = false;
+  state.repo = null;
+  state.query = null;
+  state.local = { input: picked.input, name };
+  state.result = null;
+  state.fileNotice = null;
+  state.projectName = null;
+  $("out").hidden = true;
+  $("go").disabled = true;
+  $("repo").value = "";
+  status(wheelgapVersion ? STAGES.local : STAGES.python);
+  startWorker().postMessage({ id: ++seq, type: "load-local", files }, files.map((f) => f.bytes.buffer));
 }
 
 function onLoaded({ plan, detected, truncated, ref, root, fileInTree, projectName = null }) {
@@ -206,8 +259,8 @@ function onLoaded({ plan, detected, truncated, ref, root, fileInTree, projectNam
     unlistedInputs: plan.unlisted_inputs || [], pyprojectInputs: plan.pyproject_inputs || {},
   };
   const q = state.query;
-  const requested = q?.lockfile || state.repo.file || null;
-  const picked = pickRequestedFile(plan.lockfiles, requested, Boolean(fileInTree), state.repo.dir, state.pickContext);
+  const picked = state.local ? droppedPick(plan, state.local.input)
+    : pickRequestedFile(plan.lockfiles, q?.lockfile || state.repo.file || null, Boolean(fileInTree), state.repo.dir, state.pickContext);
   plan.lockfiles = picked.lockfiles;
   state.auto = picked.auto; // the page's own pick, not one a link or the visitor named
   state.subfolderPick = picked.why === "subfolder" ? picked.lock.path : null; // said in the verdict
@@ -240,11 +293,13 @@ function runCheck() {
   if (!state.lockfile) return keepFocus(renderSetup);
   state.fixes = null;
   state.fixesDone = false;
+  state.repos = {};
   state.showAll = false;
   const fromCi = state.detected.platforms_from === "ci";
   const options = { pythons: state.pythons, platforms: state.platforms };
   for (const k of ["glibc", "musl", "macos"]) if (fromCi && state.detected[k]) options[k] = state.detected[k];
-  history.replaceState(null, "", `?${toQuery({ ...state, repo: { ...state.repo, ref: state.repo.ref } })}`);
+  // A dropped file's check can't be loaded again from a link: the address stays the page's own.
+  history.replaceState(null, "", state.local ? location.pathname : `?${toQuery({ ...state, repo: { ...state.repo, ref: state.repo.ref } })}`);
   const lock = state.plan.lockfiles.find((l) => l.path === state.lockfile);
   status(lock.offline ? STAGES.checking : STAGES.lookups);
   worker.postMessage({ id: ++seq, type: "check", root: state.root, lockfile: state.lockfile, options });
@@ -455,16 +510,18 @@ function renderVerdict() {
   const notChecked = notCheckedCount(r);
   const privateReason = privatePyprojectReason(r);
   const card = $("verdict").closest("section");
-  const repoName = `${state.repo.owner}/${state.repo.name}`;
+  // A dropped file's project goes by its pyproject.toml's name, if one came with it.
+  const repoName = state.local ? state.local.name ?? "This project" : `${state.repo.owner}/${state.repo.name}`;
   const isClean = h.gaps === 0 && h.unknown === 0 && !h.unknownTargets && h.targets > 0 && h.packages > 0 && notChecked === 0;
   card.classList.toggle("clean", isClean);
   // Not offered while a private index's packages went unchecked: "keep it that way" would claim a pass for them too.
-  $("verdict-badge").hidden = !isClean;
+  // Nor for a dropped file: the badge links to a repo's check.
+  $("verdict-badge").hidden = !isClean || Boolean(state.local);
   // The ARM wording only while every picked platform is an ARM one: a next step can add x86 targets.
   const armOnly = state.armPreset && state.platforms.every((p) => /(?:arm64|aarch64)$/.test(p));
   const summaryFn = armOnly && typeof armVerdictText === "function" ? armVerdictText : verdictText;
   $("verdict").textContent = privateReason ? `${r.lockfile} wasn't checked: ${privateReason}`
-    : h.targets === 0 && !h.unknownTargets ? `${repoName}'s lockfile leaves out every target picked` : summaryFn(h, notChecked);
+    : h.targets === 0 && !h.unknownTargets ? `${state.local ? r.lockfile : `${repoName}'s lockfile`} leaves out every target picked` : summaryFn(h, notChecked);
   const steps = nextSteps(state.pythons, state.platforms);
   $("next").hidden = !steps.length;
   $("next-buttons").replaceChildren(...steps.map((s) => el("button", {
@@ -473,7 +530,8 @@ function renderVerdict() {
   })));
   // A file the page picked from a subfolder, as `wheelgap DIR` does with the only one there: said, never implied.
   const subfolder = state.auto && state.subfolderPick === r.lockfile ? `. No input at the root: checked ${r.lockfile}, the only one in a subfolder.` : "";
-  $("verdict-detail").textContent = `${repoName} · ${r.lockfile}${state.ref && state.ref !== "HEAD" ? ` at ${state.ref}` : ""} · Python ${sortPythons(state.pythons).join(", ")} on ${state.platforms.length} platform${state.platforms.length === 1 ? "" : "s"}${subfolder}`;
+  const what = state.local ? `${state.local.name ? `${state.local.name} · ` : ""}${r.lockfile}, read in your browser` : `${repoName} · ${r.lockfile}`;
+  $("verdict-detail").textContent = `${what}${state.ref && state.ref !== "HEAD" ? ` at ${state.ref}` : ""} · Python ${sortPythons(state.pythons).join(", ")} on ${state.platforms.length} platform${state.platforms.length === 1 ? "" : "s"}${subfolder}`;
   const alerts = [];
   if (state.fileNotice) {
     alerts.push(el("p", { class: "alert warn", text: `${state.fileNotice} Checked ${r.lockfile} instead.` }));
@@ -524,9 +582,10 @@ function renderSetup() {
   const d = state.detected;
   const ciTargets = new Set(d.found.filter((f) => f.kind === "target").map((f) => f.value));
   const ciPythons = new Set(d.found.filter((f) => f.kind === "python").map((f) => f.value));
-  const from = d.platforms_from === "ci"
-    ? "The platforms and Pythons marked CI come from the repo's workflows and Dockerfiles."
-    : "The repo's workflows and Dockerfiles don't name a platform wheelgap can read, so this starts from the common ones.";
+  const from = state.local ? "A dropped file comes with no workflows or Dockerfiles to read, so this starts from the common platforms."
+    : d.platforms_from === "ci"
+      ? "The platforms and Pythons marked CI come from the repo's workflows and Dockerfiles."
+      : "The repo's workflows and Dockerfiles don't name a platform wheelgap can read, so this starts from the common ones.";
   $("setup-note").textContent = `${from} Add or remove any of them; the check reruns in a moment.`;
 
   const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -563,14 +622,15 @@ function renderSetup() {
   );
   $("lockfile").onchange = () => { state.lockfile = $("lockfile").value; state.auto = false; state.fileNotice = null; runCheck(); };
 
-  const repoUrl = `https://github.com/${state.repo.owner}/${state.repo.name}/blob/${encodeURIComponent(state.ref || "HEAD")}/`;
-  const link = (path, line) => el("a", { href: `${repoUrl}${path.split("/").map(encodeURIComponent).join("/")}${line ? `#L${line}` : ""}`, rel: "noopener" }, el("code", { text: `${path}${line ? `:${line}` : ""}` }));
+  // A dropped file has no page on GitHub to link to.
+  const repoUrl = state.local ? null : `https://github.com/${state.repo.owner}/${state.repo.name}/blob/${encodeURIComponent(state.ref || "HEAD")}/`;
+  const link = (path, line) => !repoUrl ? el("code", { text: `${path}${line ? `:${line}` : ""}` }) : el("a", { href: `${repoUrl}${path.split("/").map(encodeURIComponent).join("/")}${line ? `#L${line}` : ""}`, rel: "noopener" }, el("code", { text: `${path}${line ? `:${line}` : ""}` }));
   const items = [
     state.lockfile ? el("li", {}, "Lockfile: ", link(state.lockfile)) : el("li", { text: "Lockfile: none picked yet." }),
     ...d.found.map((f) => el("li", {}, `${f.kind === "target" ? "Platform" : "Python"} ${f.value}, from `, link(f.path, f.line), ` (${f.source})`)),
     ...d.unreadable.map((u) => el("li", {}, "Not read: ", link(u.path, u.line), ` (${u.reason})`)),
   ];
-  if (!state.plan.workflows.length) items.push(el("li", { text: "No GitHub Actions workflows." }));
+  if (!state.plan.workflows.length && !state.local) items.push(el("li", { text: "No GitHub Actions workflows." }));
   if (state.plan.more_dockerfiles) items.push(el("li", { text: `${state.plan.more_dockerfiles} more Dockerfiles weren't read.` }));
   if (state.truncated) items.push(el("li", { text: "GitHub listed only part of this large repo's files, so some may have been missed." }));
   $("read-list").replaceChildren(...items);
@@ -668,7 +728,7 @@ function renderTable() {
       );
     }
 
-    const links = fixLinks(row, f, labPkg, state.gapWheels);
+    const links = fixLinks(row, f, labPkg, state.gapWheels, { python: state.python, repos: state.repos, known: state.knownUpstream });
     const fixKids = [el("span", { text: fixText })];
     for (const link of links) {
       fixKids.push(el("span", { class: "fix-link" }, el("a", { href: link.href, rel: link.rel || "noopener", text: link.text })));
@@ -734,14 +794,17 @@ function renderNext() {
   const indexFlag = notCheckedCount(r) ? " --index-url YOUR_INDEX_URL" : "";
   $("cli").textContent = command ? command + indexFlag
     : "No selected target is known to be covered by the lockfile's environments. Choose a covered target before checking again.";
-  // The link names the lockfile only when a visit with the repo alone would start from another one.
-  $("badge-md").textContent = badgeMarkdown(state.repo, r.lockfile, autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null);
+  // The link names the lockfile only when a visit with the repo alone would start from another one. A dropped file has no
+  // repo for a badge or a link to check: the workflow, to save in the project, is still offered.
+  $("badge").hidden = Boolean(state.local);
+  $("copy-link").hidden = Boolean(state.local);
+  $("badge-md").textContent = state.local ? "" : badgeMarkdown(state.repo, r.lockfile, autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null);
   // compare-to can't read includes or use a configured index; an unread config isn't safe to offer either.
   const workflow = notCheckedCount(r) || r.includes || r.config_index_url !== false
     ? null : workflowYaml(r, state.pythons, state.platforms, wheelgapVersion, state.detected);
   $("workflow").hidden = workflow === null;
   $("workflow-yaml").textContent = workflow ?? "";
-  const editorUrl = workflow === null ? null : workflowEditorUrl(state.repo, workflowBranch(r), workflow);
+  const editorUrl = workflow === null || state.local ? null : workflowEditorUrl(state.repo, workflowBranch(r), workflow);
   const addWorkflow = $("add-workflow");
   addWorkflow.hidden = editorUrl === null;
   if (editorUrl !== null) {
@@ -823,7 +886,7 @@ const canCopyImage = () => typeof ClipboardItem === "function" && typeof navigat
 function renderShareCard() {
   const r = state.result;
   if (!r) return;
-  const repoName = `${state.repo.owner}/${state.repo.name}`;
+  const repoName = state.local ? state.local.name ?? "This project" : `${state.repo.owner}/${state.repo.name}`;
   // PyPI download ranks from the tracker's package files loadLab() already fetched (none for a private index's names).
   const ranks = Object.fromEntries(Object.entries(state.lab || {}).filter(([, p]) => Number.isInteger(p.rank)).map(([n, p]) => [n, p.rank]));
   // The newest Python's card, or its offer to add it when the check left it out. A check with a free-threaded build too
@@ -849,11 +912,13 @@ function renderShareCard() {
   $("card-check").hidden = card.kind !== "unchecked";
   $("card-check").textContent = `Check it on ${cardPythonName(card.python)}`;
   $("py-card-note").textContent = card.kind === "unchecked"
-    ? `This check didn't include ${cardPythonName(card.python)}. Add it to see whether ${repoName} installs from wheels there, and get a card to share.`
-    : drawn ? `${card.checked ? `${card.checked}. ` : ""}Share it: each post links to this check, run again on the same Pythons and platforms.` : card.note;
+    ? `This check didn't include ${cardPythonName(card.python)}. Add it to see whether ${state.local ? state.local.name ?? "this project" : repoName} installs from wheels there, and get a card to share.`
+    : drawn ? `${card.checked ? `${card.checked}. ` : ""}${state.local
+      ? "Share it: each post links to this page, since a link can't check a file from your computer again."
+      : "Share it: each post links to this check, run again on the same Pythons and platforms."}` : card.note;
   if (!drawn) return;
   // As the badge's link: lock= only when the file isn't the one a visit with the repo alone would check.
-  const defaultLock = state.plan ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
+  const defaultLock = state.plan && !state.local ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
   const posts = postTexts(card, shareUrls(state.repo, r, defaultLock, card.python));
   const links = postLinks(posts);
   $("card-x").href = links.x;
@@ -864,7 +929,7 @@ function renderShareCard() {
   const canvas = drawCard(card);
   $("py-card-img").src = canvas.toDataURL("image/png"); // the page's CSP allows data: images, not blob: ones
   $("py-card-img").alt = cardAlt(card);
-  const name = cardFilename(state.repo, card.python);
+  const name = cardFilename(state.repo, card.python, state.local?.name);
   const blob = new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("no PNG"))), "image/png"));
   blob.catch(() => {}); // said when a button needs it
   shareCard = { key, blob, share: null };
@@ -926,8 +991,8 @@ $("copy-link").onclick = (e) => copy(e.currentTarget, location.href, "Link copie
 // The line names only what the shown result counted: its own targets, less those the lockfile leaves out,
 // never the current selection (a new check may still be running for it), and how many it left off pypi.org.
 const counted = (key) => [...new Set(state.result.targets.filter((t) => !targetOutsideLock(state.result, t) && !state.result.unknown_environments?.[t.label]).map((t) => t[key]))];
-$("copy-share").onclick = (e) => copy(e.currentTarget, shareText(`${state.repo.owner}/${state.repo.name}`, headline(state.result), counted("python"), counted("platform"), location.href, notCheckedCount(state.result)), "Result copied");
-$("copy-prompt").onclick = (e) => copy(e.currentTarget, fixPrompt(`${state.repo.owner}/${state.repo.name}`, state.result, state.fixes, state.pythons, state.platforms, state.gapWheels, state.lab, notCheckedCount(state.result)), "Prompt copied");
+$("copy-share").onclick = (e) => copy(e.currentTarget, shareText(state.local ? state.local.name ?? "This project" : `${state.repo.owner}/${state.repo.name}`, headline(state.result), counted("python"), counted("platform"), state.local ? CHECK_URL : location.href, notCheckedCount(state.result)), "Result copied");
+$("copy-prompt").onclick = (e) => copy(e.currentTarget, fixPrompt(state.local ? state.local.name ?? "this project" : `${state.repo.owner}/${state.repo.name}`, state.result, state.fixes, state.pythons, state.platforms, state.gapWheels, state.lab, notCheckedCount(state.result)), "Prompt copied");
 $("copy-badge").onclick = (e) => copy(e.currentTarget, $("badge-md").textContent, "Badge Markdown copied");
 $("copy-workflow").onclick = (e) => copy(e.currentTarget, $("workflow-yaml").textContent, "Workflow copied");
 $("copy-verdict-badge").onclick = (e) => copy(e.currentTarget, $("badge-md").textContent, "Badge Markdown copied");
@@ -953,6 +1018,30 @@ $("form").addEventListener("submit", (e) => {
 });
 for (const b of document.querySelectorAll("[data-repo]")) b.addEventListener("click", () => start(parseRepo(b.dataset.repo)));
 $("repo").addEventListener("focus", startWorker, { once: true });
+
+// The drop zone and its file picker (#332). Python starts loading as soon as a file is on its way, as for the repo box.
+const drop = $("drop");
+$("drop-file").addEventListener("click", startWorker, { once: true });
+$("drop-file").addEventListener("change", (e) => {
+  if (e.target.files?.length) startLocal(e.target.files);
+  e.target.value = ""; // the same file, dropped again after an edit, is read again
+});
+// A file dropped anywhere on the page is taken, rather than the browser leaving the page to show it; the zone lights up.
+const dragged = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+window.addEventListener("dragover", (e) => {
+  if (!dragged(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  drop.classList.add("over");
+  startWorker();
+});
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) drop.classList.remove("over"); });
+window.addEventListener("drop", (e) => {
+  if (!dragged(e)) return;
+  e.preventDefault();
+  drop.classList.remove("over");
+  if (e.dataTransfer.files?.length) startLocal(e.dataTransfer.files);
+});
 
 function syncArmButton() {
   const btn = $("preset-arm");

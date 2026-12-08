@@ -817,7 +817,7 @@ def test_the_page_links_the_waiting_packages_upstream_issues():
         row = blocked.split(">onnx/user-a<")[1].split("</tr>")[0]
         assert (
             'Waiting on onnxruntime: no Python 3.15 wheel yet '
-            '(<a href="https://github.com/microsoft/onnxruntime/issues/33271">upstream: owner/repo#1</a>)' in row
+            '(<a href="https://github.com/microsoft/onnxruntime/issues/33271">ask upstream: owner/repo#1</a>)' in row
         )
         # A blocker with a release that has the wheel stays a pin, not a wait, so no link.
         row = blocked.split(">pin/pandas<")[1].split("</tr>")[0]
@@ -1065,7 +1065,7 @@ def test_wanted_package_page_links_back_and_names_its_card(tmp_path, monkeypatch
     assert f'<link rel="canonical" href="{page_mod.WANTED_URL}onnxruntime/">' in text
     assert 'href="../../p/onnx/user-a/"' in text and 'href="../../p/onnx/user-b/"' in text
     # where its wheel is awaited, the same link its row on the most-wanted page has
-    assert 'Waiting on its maintainers (<a href="https://github.com/owner/repo/issues/1">upstream: owner/repo#1</a>).' in text
+    assert 'Waiting on its maintainers (<a href="https://github.com/owner/repo/issues/1">ask upstream: owner/repo#1</a>).' in text
     assert "<code>onnxruntime</code> blocks 2" in text and "p/onnxruntime/" not in text  # no package page: no link
     assert "1,500 combined GitHub stars" in text and "75 (1 of 2 projects)" in text
     assert "onnxruntime%20blocks%202%20popular%20projects" in text  # the share links post the card's words
@@ -1239,3 +1239,104 @@ def test_the_committed_data_builds_a_feed(tmp_path):
     page_mod.UPSTREAM = {}
     _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
     assert entries[0].find(f"{ATOM}updated").text == "2026-12-06T00:00:00Z"
+
+
+# "Ask upstream" (#343): a waiting package's known 3.15 issue, else a search of its GitHub repository's open issues.
+ASK_CASES = json.loads((ROOT / "tests" / "ask_upstream_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", ASK_CASES["repos"], ids=lambda c: json.dumps(c["project_urls"] or c["home_page"]))
+def test_github_repo_reads_the_source_urls_as_the_checker_does(case):
+    assert page_mod.github_repo(case["project_urls"], case["home_page"]) == case["repo"]
+
+
+def test_the_issue_search_asks_github_for_open_issues_mentioning_the_python():
+    for case in ASK_CASES["searches"]:
+        assert page_mod.issue_search_url(case["repo"], case["python"]) == case["url"]
+
+
+def test_ask_upstream_links_the_known_issue_else_the_search_else_nothing():
+    data = sample()
+    page_mod.UPSTREAM = {"onnxruntime": upstream_entry()}
+    page_mod.REPOS = {"onnxruntime": "microsoft/onnxruntime", "windows-curses": "zephyrproject-rtos/windows-curses",
+                      "pandas": "pandas-dev/pandas"}  # fmt: skip
+    try:
+        out = page_mod.page(data)
+        blocked = out.split('id="caption-blocked"')[1].split("</table>")[0]
+        row = lambda repo: blocked.split(f">{repo}<")[1].split("</tr>")[0]  # noqa: E731
+        # Known: straight to the issue, not the search.
+        assert '(<a href="https://github.com/owner/repo/issues/1">ask upstream: owner/repo#1</a>)' in row("onnx/user-a")
+        assert "issues?q=" not in row("onnx/user-a")
+        # No known issue, a repository: the search, never a new issue.
+        search = "https://github.com/zephyrproject-rtos/windows-curses/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22"
+        assert f'Waiting on windows-curses: no Python 3.15 wheel yet (<a href="{html.escape(search, quote=True)}">ask upstream</a>)' in row("win/only")
+        # A newer release already has the wheel: the fix is a pin, nothing to ask.
+        assert "ask upstream" not in row("pin/pandas")
+        # No GitHub repository known: no link.
+        assert "ask upstream" not in row("linux/only")
+        assert "issues/new" not in out
+        project = page_mod.project_page(data, by_repo(data, "win/only"))
+        assert project.count(">ask upstream</a>") == 1
+        packages = out.split('id="caption-packages"')[1].split("</table>")[0]
+        assert "No: waiting on its maintainers (<a href=" in packages.split("windows-curses")[1].split("</tr>")[0]
+    finally:
+        page_mod.UPSTREAM, page_mod.REPOS = {}, {}
+
+
+def test_every_link_the_committed_data_makes_goes_to_github_and_never_to_a_new_issue(tmp_path):
+    site = tmp_path / "site"
+    page_mod.build(DATA, site)
+    try:
+        assert page_mod.REPOS, "the committed upstream file lists the waiting packages' repositories"
+        for path in (site / "python-3.15").rglob("index.html"):
+            text = path.read_text(encoding="utf-8")
+            for href in re.findall(r'href="([^"]*)">ask upstream', text):
+                href = html.unescape(href)
+                assert re.fullmatch(r"https://github\.com/[^/]+/[^/]+/(issues/\d+|pull/\d+|issues\?q=is%3Aissue%20state%3Aopen%20%223\.15%22)", href), href
+            assert "issues/new" not in text
+        out = (site / "python-3.15" / "index.html").read_text(encoding="utf-8")
+        assert "ask upstream: microsoft/onnxruntime#33271" in out
+        assert "https://github.com/tensorflow/tensorflow/issues?q=" in out  # none found upstream: the search
+    finally:
+        page_mod.UPSTREAM, page_mod.REPOS = {}, {}
+
+
+@pytest.mark.parametrize(
+    ("repos", "problem"),
+    [
+        ([], "repos isn't an object"),
+        ({"Windows_Curses": "a/b"}, "isn't a canonical package name"),
+        ({"x": "a"}, "isn't a GitHub OWNER/NAME"),
+        ({"x": "a/.."}, "isn't a GitHub OWNER/NAME"),
+        ({"x": "a_b/c"}, "isn't a GitHub OWNER/NAME"),
+        ({"x": 3}, "isn't a GitHub OWNER/NAME"),
+    ],
+)
+def test_check_upstream_refuses_other_repos(repos, problem):
+    doc = {"schema": 1, "generated": "2026-12-07", "packages": {}, "none_found": [], "repos": repos}
+    assert any(problem in p for p in page_mod.check_upstream(doc)), page_mod.check_upstream(doc)
+
+
+def test_the_committed_repos_cover_waiting_packages_only():
+    upstream = json.loads(UPSTREAM_DATA.read_text(encoding="utf-8"))
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    from scripts import python315_repos
+
+    assert set(upstream["repos"]) <= set(python315_repos.waiting(data))
+    assert list(upstream["repos"]) == sorted(upstream["repos"])
+
+
+def test_python315_repos_adds_what_pypi_names_and_keeps_what_is_there():
+    from scripts import python315_repos
+
+    data = sample()
+    upstream = {"schema": 1, "generated": "2026-12-07", "packages": {}, "none_found": [], "repos": {"onnxruntime": "kept/as-is"}}
+    infos = {
+        "windows-curses": {"project_urls": {"Source": "https://github.com/zephyrproject-rtos/windows-curses"}},
+        "outlines-core": {"project_urls": {"Homepage": "https://example.org"}},  # no github.com source: no entry
+    }
+    asked = []
+    added = python315_repos.update(data, upstream, lambda name: asked.append(name) or infos.get(name))
+    assert added == ["windows-curses"]
+    assert upstream["repos"] == {"onnxruntime": "kept/as-is", "windows-curses": "zephyrproject-rtos/windows-curses"}
+    assert "onnxruntime" not in asked and "pandas" not in asked  # already listed; a pin, not a wait
