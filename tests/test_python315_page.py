@@ -817,7 +817,7 @@ def test_the_page_links_the_waiting_packages_upstream_issues():
         row = blocked.split(">onnx/user-a<")[1].split("</tr>")[0]
         assert (
             'Waiting on onnxruntime: no Python 3.15 wheel yet '
-            '(<a href="https://github.com/microsoft/onnxruntime/issues/33271">upstream: owner/repo#1</a>)' in row
+            '(<a href="https://github.com/microsoft/onnxruntime/issues/33271">ask upstream: owner/repo#1</a>)' in row
         )
         # A blocker with a release that has the wheel stays a pin, not a wait, so no link.
         row = blocked.split(">pin/pandas<")[1].split("</tr>")[0]
@@ -1065,7 +1065,7 @@ def test_wanted_package_page_links_back_and_names_its_card(tmp_path, monkeypatch
     assert f'<link rel="canonical" href="{page_mod.WANTED_URL}onnxruntime/">' in text
     assert 'href="../../p/onnx/user-a/"' in text and 'href="../../p/onnx/user-b/"' in text
     # where its wheel is awaited, the same link its row on the most-wanted page has
-    assert 'Waiting on its maintainers (<a href="https://github.com/owner/repo/issues/1">upstream: owner/repo#1</a>).' in text
+    assert 'Waiting on its maintainers (<a href="https://github.com/owner/repo/issues/1">ask upstream: owner/repo#1</a>).' in text
     assert "<code>onnxruntime</code> blocks 2" in text and "p/onnxruntime/" not in text  # no package page: no link
     assert "1,500 combined GitHub stars" in text and "75 (1 of 2 projects)" in text
     assert "onnxruntime%20blocks%202%20popular%20projects" in text  # the share links post the card's words
@@ -1112,3 +1112,231 @@ def test_committed_ranking_only_ranks_missing_wheels():
 
 def build_pages_canonical(name):
     return page_mod.build_pages.canonical(name)
+
+
+# The changes feed (#325): python-3.15/feed.xml, from data/python-3.15-changes.json (#316) and the snapshot's date.
+ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def parse_feed(raw: bytes):
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(raw)
+    assert root.tag == f"{ATOM}feed"
+    for tag in ("title", "id", "updated", "author"):  # what Atom (RFC 4287) requires of a feed with no entry authors
+        assert root.find(f"{ATOM}{tag}") is not None, tag
+    assert {(link.get("rel"), link.get("href")) for link in root.findall(f"{ATOM}link")} == {
+        ("alternate", page_mod.URL), ("self", page_mod.FEED_URL)}  # fmt: skip
+    entries = root.findall(f"{ATOM}entry")
+    for entry in entries:
+        for tag in ("title", "id", "updated", "content"):
+            assert entry.find(f"{ATOM}{tag}") is not None, tag
+        assert entry.find(f"{ATOM}content").get("type") == "html"
+    assert len({e.find(f"{ATOM}id").text for e in entries}) == len(entries)
+    return root, entries
+
+
+def change(repo, date, frm, to):
+    return {"repo": repo, "date": date, "from": frm, "to": to}
+
+
+def test_without_a_changes_file_the_feed_has_the_snapshots_entry():
+    data = sample()
+    root, entries = parse_feed(page_mod.feed(data, []))
+    assert root.find(f"{ATOM}updated").text == "2026-12-06T00:00:00Z"
+    assert [e.find(f"{ATOM}title").text for e in entries] == [
+        "Python 3.15, checked on 6 December 2026: 5 of 6 popular projects can't install from wheels"]
+    content = entries[0].find(f"{ATOM}content").text
+    assert "As of this check, 5 of 6 popular projects can't install from prebuilt wheels on Python 3.15." in content
+
+
+def test_the_feed_has_an_entry_per_check_from_two_snapshots_changes():
+    # What #316's history records when the 6 Dec snapshot follows one from 29 Nov: the projects whose status changed.
+    previous = sample()
+    for p in previous["projects"]:
+        if p["repo"] == "big/works":
+            p["py315"], p["blockers"] = dict(ALL_FAIL), [blocker("numpy", "2.3.0")]
+        if p["repo"] == "onnx/user-a":
+            p["py315"], p["blockers"] = dict(FINE), []
+    assert page_mod.check(previous) == []
+    current = sample()
+    status = lambda p: "blocked" if False in p["py315"].values() else "installs"  # noqa: E731
+    before = {p["repo"]: status(p) for p in previous["projects"]}
+    changes = [change("old/one", "2026-11-22", "blocked", "not counted")] + [
+        change(p["repo"], current["generated"], before[p["repo"]], status(p))
+        for p in current["projects"] if before[p["repo"]] != status(p)
+    ]  # fmt: skip
+    root, entries = parse_feed(page_mod.feed(current, changes))
+    titles = [e.find(f"{ATOM}title").text for e in entries]
+    assert titles == [
+        "Python 3.15, checked on 6 December 2026: 1 project now installs from wheels and 1 project is newly blocked",
+        "Python 3.15, checked on 22 November 2026: 1 project is no longer counted",
+    ]
+    newest = entries[0].find(f"{ATOM}content").text
+    assert '<a href="https://wheelgap.github.io/tracker/python-3.15/p/big/works/">big/works</a> now installs from wheels' in newest
+    assert "onnx/user-a</a> is newly blocked: it can&#x27;t install from wheels" in newest
+    assert "As of this check, 5 of 6" in newest
+    older = entries[1].find(f"{ATOM}content").text
+    assert older == "<ul><li>old/one is no longer counted</li></ul>"  # gone from the snapshot: no page to link
+    assert entries[0].find(f"{ATOM}id").text == "tag:wheelgap.github.io,2026-12-06:tracker/python-3.15/2026-12-06"
+
+
+def test_the_feed_keeps_the_newest_checks():
+    data = sample()
+    changes = [change("big/works", f"2025-{m:02d}-{d:02d}", "blocked", "installs") for m in range(1, 13) for d in range(1, 29)]
+    changes += [change("big/works", f"2026-0{m}-01", "installs", "blocked") for m in range(1, 10)]
+    _, entries = parse_feed(page_mod.feed(data, changes))
+    dates = [e.find(f"{ATOM}updated").text[:10] for e in entries]
+    assert len(dates) == page_mod.FEED_DAYS and dates == sorted(dates, reverse=True) and dates[0] == "2026-12-06"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "blocked"},
+        {"repo": "a/b", "date": "6 Dec", "from": "blocked", "to": "installs"},
+        {"repo": "a/b", "date": "2026-13-01", "from": "blocked", "to": "installs"},
+        {"repo": "../x", "date": "2026-12-06", "from": "blocked", "to": "installs"},
+        {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "fixed"},
+        "a/b",
+    ],
+)
+def test_check_changes_refuses_other_shapes(bad):
+    assert page_mod.check_changes([bad])
+    assert page_mod.check_changes({"a": 1}) == ["not a list"]
+
+
+@pytest.mark.parametrize("content", ["not json", json.dumps([{"repo": "<b>/x"}])])
+def test_a_bad_changes_file_warns_and_the_feed_has_the_snapshot_only(tmp_path, capsys, content):
+    path = tmp_path / "python-3.15-projects.json"
+    path.write_text(json.dumps(sample()), encoding="utf-8")
+    (tmp_path / "python-3.15-changes.json").write_text(content, encoding="utf-8")
+    page_mod.build(path, tmp_path / "site")
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert len(entries) == 1
+    assert "the feed has the snapshot's entry only" in capsys.readouterr().err
+
+
+def test_the_build_writes_the_feed_from_the_changes_beside_the_data_and_the_page_links_it(tmp_path):
+    path = tmp_path / "python-3.15-projects.json"
+    path.write_text(json.dumps(sample()), encoding="utf-8")
+    (tmp_path / "python-3.15-changes.json").write_text(
+        json.dumps([change("win/only", "2026-12-06", "installs", "blocked")]), encoding="utf-8")
+    page_mod.build(path, tmp_path / "site")
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert "win/only" in entries[0].find(f"{ATOM}content").text
+    out = (tmp_path / "site" / "python-3.15" / "index.html").read_text(encoding="utf-8")
+    head = out.split("</head>")[0]
+    assert ('<link rel="alternate" type="application/atom+xml" title="Popular Python projects on Python 3.15: what '
+            'changed" href="feed.xml">') in head  # fmt: skip
+    assert '<a href="feed.xml">Follow changes</a>' in out
+    wanted = (tmp_path / "site" / "python-3.15" / "most-wanted" / "index.html").read_text(encoding="utf-8")
+    assert "feed.xml" not in wanted  # the one feed, advertised by the page it follows
+
+
+def test_the_committed_data_builds_a_feed(tmp_path):
+    page_mod.build(DATA, tmp_path / "site")
+    page_mod.UPSTREAM = {}
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert entries[0].find(f"{ATOM}updated").text == "2026-12-06T00:00:00Z"
+
+
+# "Ask upstream" (#343): a waiting package's known 3.15 issue, else a search of its GitHub repository's open issues.
+ASK_CASES = json.loads((ROOT / "tests" / "ask_upstream_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", ASK_CASES["repos"], ids=lambda c: json.dumps(c["project_urls"] or c["home_page"]))
+def test_github_repo_reads_the_source_urls_as_the_checker_does(case):
+    assert page_mod.github_repo(case["project_urls"], case["home_page"]) == case["repo"]
+
+
+def test_the_issue_search_asks_github_for_open_issues_mentioning_the_python():
+    for case in ASK_CASES["searches"]:
+        assert page_mod.issue_search_url(case["repo"], case["python"]) == case["url"]
+
+
+def test_ask_upstream_links_the_known_issue_else_the_search_else_nothing():
+    data = sample()
+    page_mod.UPSTREAM = {"onnxruntime": upstream_entry()}
+    page_mod.REPOS = {"onnxruntime": "microsoft/onnxruntime", "windows-curses": "zephyrproject-rtos/windows-curses",
+                      "pandas": "pandas-dev/pandas"}  # fmt: skip
+    try:
+        out = page_mod.page(data)
+        blocked = out.split('id="caption-blocked"')[1].split("</table>")[0]
+        row = lambda repo: blocked.split(f">{repo}<")[1].split("</tr>")[0]  # noqa: E731
+        # Known: straight to the issue, not the search.
+        assert '(<a href="https://github.com/owner/repo/issues/1">ask upstream: owner/repo#1</a>)' in row("onnx/user-a")
+        assert "issues?q=" not in row("onnx/user-a")
+        # No known issue, a repository: the search, never a new issue.
+        search = "https://github.com/zephyrproject-rtos/windows-curses/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22"
+        assert f'Waiting on windows-curses: no Python 3.15 wheel yet (<a href="{html.escape(search, quote=True)}">ask upstream</a>)' in row("win/only")
+        # A newer release already has the wheel: the fix is a pin, nothing to ask.
+        assert "ask upstream" not in row("pin/pandas")
+        # No GitHub repository known: no link.
+        assert "ask upstream" not in row("linux/only")
+        assert "issues/new" not in out
+        project = page_mod.project_page(data, by_repo(data, "win/only"))
+        assert project.count(">ask upstream</a>") == 1
+        packages = out.split('id="caption-packages"')[1].split("</table>")[0]
+        assert "No: waiting on its maintainers (<a href=" in packages.split("windows-curses")[1].split("</tr>")[0]
+    finally:
+        page_mod.UPSTREAM, page_mod.REPOS = {}, {}
+
+
+def test_every_link_the_committed_data_makes_goes_to_github_and_never_to_a_new_issue(tmp_path):
+    site = tmp_path / "site"
+    page_mod.build(DATA, site)
+    try:
+        assert page_mod.REPOS, "the committed upstream file lists the waiting packages' repositories"
+        for path in (site / "python-3.15").rglob("index.html"):
+            text = path.read_text(encoding="utf-8")
+            for href in re.findall(r'href="([^"]*)">ask upstream', text):
+                href = html.unescape(href)
+                assert re.fullmatch(r"https://github\.com/[^/]+/[^/]+/(issues/\d+|pull/\d+|issues\?q=is%3Aissue%20state%3Aopen%20%223\.15%22)", href), href
+            assert "issues/new" not in text
+        out = (site / "python-3.15" / "index.html").read_text(encoding="utf-8")
+        assert "ask upstream: microsoft/onnxruntime#33271" in out
+        assert "https://github.com/tensorflow/tensorflow/issues?q=" in out  # none found upstream: the search
+    finally:
+        page_mod.UPSTREAM, page_mod.REPOS = {}, {}
+
+
+@pytest.mark.parametrize(
+    ("repos", "problem"),
+    [
+        ([], "repos isn't an object"),
+        ({"Windows_Curses": "a/b"}, "isn't a canonical package name"),
+        ({"x": "a"}, "isn't a GitHub OWNER/NAME"),
+        ({"x": "a/.."}, "isn't a GitHub OWNER/NAME"),
+        ({"x": "a_b/c"}, "isn't a GitHub OWNER/NAME"),
+        ({"x": 3}, "isn't a GitHub OWNER/NAME"),
+    ],
+)
+def test_check_upstream_refuses_other_repos(repos, problem):
+    doc = {"schema": 1, "generated": "2026-12-07", "packages": {}, "none_found": [], "repos": repos}
+    assert any(problem in p for p in page_mod.check_upstream(doc)), page_mod.check_upstream(doc)
+
+
+def test_the_committed_repos_cover_waiting_packages_only():
+    upstream = json.loads(UPSTREAM_DATA.read_text(encoding="utf-8"))
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    from scripts import python315_repos
+
+    assert set(upstream["repos"]) <= set(python315_repos.waiting(data))
+    assert list(upstream["repos"]) == sorted(upstream["repos"])
+
+
+def test_python315_repos_adds_what_pypi_names_and_keeps_what_is_there():
+    from scripts import python315_repos
+
+    data = sample()
+    upstream = {"schema": 1, "generated": "2026-12-07", "packages": {}, "none_found": [], "repos": {"onnxruntime": "kept/as-is"}}
+    infos = {
+        "windows-curses": {"project_urls": {"Source": "https://github.com/zephyrproject-rtos/windows-curses"}},
+        "outlines-core": {"project_urls": {"Homepage": "https://example.org"}},  # no github.com source: no entry
+    }
+    asked = []
+    added = python315_repos.update(data, upstream, lambda name: asked.append(name) or infos.get(name))
+    assert added == ["windows-curses"]
+    assert upstream["repos"] == {"onnxruntime": "kept/as-is", "windows-curses": "zephyrproject-rtos/windows-curses"}
+    assert "onnxruntime" not in asked and "pandas" not in asked  # already listed; a pin, not a wait

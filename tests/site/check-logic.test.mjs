@@ -6,11 +6,13 @@ import {
   cliCommand, packageCliCommand, projectNameFromMetadata, metadataFiles, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, tileText, missedText, privateText, badgeMarkdown, trimProject, trimReleases,
   fixLinks, validIssuesUrl, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer,
+  githubRepo, issueSearchUrl, knownUpstream, askUpstream,
 } from "../../site/check/check-logic.mjs";
 import {
   NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardPythonName, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
   cardLayout,
 } from "../../site/check/check-logic.mjs";
+import { droppedFiles, droppedPick, MAX_DROP } from "../../site/check/check-logic.mjs";
 import fs from "node:fs";
 
 test("PyPI trimming keeps the pinned consumer's fields without changing the input", () => {
@@ -1887,4 +1889,140 @@ test("the card's size, colours and logo are the link-preview cards' and the favi
     const path = page.match(new RegExp(`^const ${name} = "([^"]+)";`, "m"))[1];
     assert.ok(favicon.includes(`d="${path}"`), name);
   }
+});
+
+// "Ask upstream" (#343): the same cases scripts/build_python315_page.py's tests read, so the pages and the checker agree.
+const ASK_CASES = JSON.parse(fs.readFileSync(new URL("../ask_upstream_cases.json", import.meta.url), "utf8"));
+
+test("githubRepo reads a package's source URLs as the 3.15 pages do", () => {
+  for (const c of ASK_CASES.repos) {
+    assert.equal(githubRepo(c.project_urls, c.home_page), c.repo, JSON.stringify(c));
+  }
+  assert.equal(githubRepo(["https://github.com/a/b"]), null);
+  assert.equal(githubRepo({ Source: 3 }), null);
+});
+
+test("issueSearchUrl asks GitHub for open issues that mention the Python, as the 3.15 pages do", () => {
+  for (const c of ASK_CASES.searches) assert.equal(issueSearchUrl(c.repo, c.python), c.url);
+});
+
+test("askUpstream links the known 3.15 issue, else the repository's search, else nothing", () => {
+  const known = knownUpstream({
+    packages: {
+      onnxruntime: { url: "https://github.com/microsoft/onnxruntime/issues/33271" },
+      Bad_Link: { url: "https://github.com/a/b/issues/new?title=x" },
+      other: { url: "javascript:alert(1)" },
+    },
+  });
+  assert.deepEqual(known, { onnxruntime: "https://github.com/microsoft/onnxruntime/issues/33271" });
+  const repos = { onnxruntime: "microsoft/onnxruntime", "windows-curses": "zephyrproject-rtos/windows-curses" };
+  assert.deepEqual(askUpstream("onnxruntime", "3.15", repos, known),
+    { text: "ask upstream", href: "https://github.com/microsoft/onnxruntime/issues/33271", rel: "noopener nofollow" });
+  // The known issue is about 3.15: on another Python, the search for that Python.
+  assert.equal(askUpstream("onnxruntime", "3.14", repos, known).href,
+    "https://github.com/microsoft/onnxruntime/issues?q=is%3Aissue%20state%3Aopen%20%223.14%22");
+  assert.equal(askUpstream("onnxruntime", "3.15t", repos, known).href,
+    "https://github.com/microsoft/onnxruntime/issues?q=is%3Aissue%20state%3Aopen%20%223.15t%22");
+  assert.equal(askUpstream("Windows_Curses", "3.15", repos, known).href,
+    "https://github.com/zephyrproject-rtos/windows-curses/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22");
+  assert.equal(askUpstream("no-repo", "3.15", repos, known), null);
+  assert.equal(askUpstream("x", "3.15", { x: "../evil" }, null), null);
+  assert.equal(askUpstream("x", "3.15", { x: "a/b/c" }, null), null);
+  assert.equal(askUpstream("x", "3.15", null, null), null);
+  assert.equal(askUpstream("onnxruntime", "3.15", null, { onnxruntime: "https://evil.example/" }), null);
+  assert.equal(knownUpstream(null).constructor, Object);
+  assert.deepEqual(knownUpstream({ packages: [] }), {});
+});
+
+test("fixLinks puts ask upstream in place of the issue tracker when the repository is known, and only without a fix", () => {
+  const row = { name: "demo-pkg", version: "1.0", gaps: ["3.15 linux-x86_64"], lookup: true };
+  const none = { kind: "none", text: "no newer release has a wheel" };
+  const tracker = { ok: true, issues_url: "https://github.com/org/demo/issues" };
+  const upstream = { python: "3.15", repos: { "demo-pkg": "org/demo" }, known: null };
+  assert.deepEqual(fixLinks(row, none, tracker, null, upstream), [
+    { text: "coverage and build results", href: "../p/demo-pkg/" },
+    { text: "ask upstream", href: "https://github.com/org/demo/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22", rel: "noopener nofollow" },
+  ]);
+  // No repository known: the issue tracker, as before.
+  assert.deepEqual(fixLinks(row, none, tracker, null, { python: "3.15", repos: {}, known: null })[1],
+    { text: "ask the maintainers", href: "https://github.com/org/demo/issues", rel: "noopener nofollow" });
+  // A newer release fixes it, or a private index's package: nothing to ask.
+  assert.deepEqual(fixLinks(row, { kind: "all", text: "1.1" }, tracker, null, upstream), []);
+  assert.deepEqual(fixLinks({ ...row, lookup: false }, none, tracker, null, upstream), []);
+  // Never a prefilled new issue.
+  for (const link of fixLinks(row, none, tracker, null, upstream)) assert.ok(!link.href.includes("/issues/new"));
+});
+
+// #332: a file dropped on the page, for a project whose repo isn't public.
+const dropped = (...names) => names.map((name) => ({ name, size: 1000 }));
+
+test("a dropped file of each kind the page reads is checked, with the pyproject.toml beside it if it came too", () => {
+  for (const name of ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "requirements.txt", "requirements-dev.txt", "requirements_prod.txt", "pyproject.toml"]) {
+    assert.deepEqual(droppedFiles(dropped(name)), { input: name, files: [name] }, name);
+  }
+  // Either order: the lockfile is the input, its pyproject.toml goes with it.
+  assert.deepEqual(droppedFiles(dropped("pyproject.toml", "uv.lock")), { input: "uv.lock", files: ["pyproject.toml", "uv.lock"] });
+  assert.deepEqual(droppedFiles(dropped("poetry.lock", "pyproject.toml")), { input: "poetry.lock", files: ["poetry.lock", "pyproject.toml"] });
+  assert.deepEqual(droppedFiles(dropped("requirements.txt", "pyproject.toml")).input, "requirements.txt");
+});
+
+test("a dropped file that isn't one of these, or too many files, is refused with a reason and nothing is read", () => {
+  for (const name of ["README.md", "setup.py", "Pipfile.lock", "uv (1).lock.bak", "constraints.txt", "pylock.dev.toml", "requirements.txt.bak", "../uv.lock", ""]) {
+    const { error, input } = droppedFiles(dropped(name));
+    assert.equal(input, undefined, name);
+    assert.match(error, /isn't a file this page reads\. Drop a uv\.lock, pylock\.toml, poetry\.lock, pdm\.lock, requirements\*\.txt or pyproject\.toml\./, name);
+  }
+  assert.match(droppedFiles(dropped("uv.lock", "notes.txt")).error, /^notes\.txt isn't a file this page reads/);
+  // A browser's numbered second download is named for what it is.
+  assert.equal(droppedFiles(dropped("uv (1).lock")).error, "uv (1).lock isn't a file this page reads. Rename it to uv.lock and drop it again.");
+  assert.equal(droppedFiles(dropped("requirements(2).txt")).error, "requirements(2).txt isn't a file this page reads. Rename it to requirements.txt and drop it again.");
+  assert.match(droppedFiles(dropped("setup (1).py")).error, /^setup \(1\)\.py isn't a file this page reads\. Drop a uv\.lock/);
+  assert.match(droppedFiles(dropped("uv.lock", "requirements.txt")).error, /^Drop one file at a time, not uv\.lock and requirements\.txt: only its pyproject\.toml can come with it\.$/);
+  assert.match(droppedFiles(dropped("uv.lock", "pyproject.toml", "requirements.txt")).error, /^Drop one file at a time/);
+  assert.equal(droppedFiles(dropped("pyproject.toml", "pyproject.toml")).error, "Drop one pyproject.toml, not two.");
+  assert.equal(droppedFiles([]).error, "No file was dropped.");
+  assert.equal(droppedFiles(null).error, "No file was dropped.");
+});
+
+test("a dropped file over the browser's 25 MB limit is refused before it's read", () => {
+  assert.equal(MAX_DROP, 25 * 1024 * 1024); // worker.mjs's MAX_FILE, a repo's file's limit
+  assert.match(fs.readFileSync(new URL("../../site/check/worker.mjs", import.meta.url), "utf8"), /^const MAX_FILE = 25 \* 1024 \* 1024;$/m);
+  assert.deepEqual(droppedFiles([{ name: "uv.lock", size: MAX_DROP }]).input, "uv.lock");
+  assert.equal(droppedFiles([{ name: "uv.lock", size: MAX_DROP + 1 }]).error,
+    "uv.lock is over 25 MB, too big to check in the browser. Run uvx wheelgap uv.lock in your checkout instead.");
+  assert.match(droppedFiles([{ name: "uv.lock", size: 10 }, { name: "pyproject.toml", size: MAX_DROP + 1 }]).error, /^pyproject\.toml is over 25 MB/);
+  assert.match(droppedFiles([{ name: "uv.lock" }]).error, /over 25 MB/); // no size: never taken as small
+});
+
+test("the dropped file is the one checked, even where a repo's own pick would ask or try another first", () => {
+  // driver.plan()'s answers for these names (tests/test_check_driver.py checks them).
+  const plans = {
+    "uv.lock": { lockfiles: [{ path: "uv.lock", offline: true }, { path: "pyproject.toml", offline: false }] },
+    "requirements.txt": { lockfiles: [{ path: "requirements.txt", offline: false }, { path: "pyproject.toml", offline: false }] },
+    // A repo with only this file is asked about (its name says it's for development); a dropped one was chosen.
+    "requirements-dev.txt": { lockfiles: [{ path: "requirements-dev.txt", offline: false, other: true }] },
+    "pyproject.toml": { lockfiles: [{ path: "pyproject.toml", offline: false }] },
+  };
+  for (const [input, plan] of Object.entries(plans)) {
+    const pick = droppedPick(plan, input);
+    assert.equal(pick.lock.path, input);
+    assert.equal(pick.auto, false, "never given up for another file, as the page's own pick of a pyproject.toml is");
+    assert.equal(pick.choose, null);
+    assert.equal(pick.notice, null);
+  }
+  assert.equal(autoPick(plans["requirements-dev.txt"].lockfiles, null).lock, null);
+  // plan() lists no pylock.dev.toml, say: the dropped name is still the one checked, read offline as its kind.
+  assert.deepEqual(droppedPick({ lockfiles: [] }, "pylock.toml").lock, { path: "pylock.toml", offline: true, added: true });
+});
+
+test("a dropped file's card and posts link to the checker, and its image is named for the project", () => {
+  assert.deepEqual(shareUrls(null, { targets: [], lockfile: "uv.lock" }), [CHECK_URL]);
+  assert.equal(cardFilename(null, "3.15", "My_Project"), "wheelgap-my-project-python-3.15.png");
+  assert.equal(cardFilename(null, "3.14t"), "wheelgap-project-python-3.14t.png");
+  assert.equal(cardFilename({ owner: "o", name: "r" }, "3.15", "ignored"), "wheelgap-o-r-python-3.15.png");
+  const card = { kind: "blocked", python: "3.15", headline: "This project can't install from wheels on Python 3.15", blockers: ["torch"] };
+  const posts = postTexts(card, shareUrls(null, { targets: [], lockfile: "uv.lock" }));
+  assert.equal(posts.x.url, CHECK_URL);
+  assert.equal(posts.bluesky.url, CHECK_URL);
+  assert.equal(posts.x.text, "This project can't install from wheels on Python 3.15 yet: blocked by torch. Check yours:");
 });

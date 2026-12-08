@@ -1,10 +1,13 @@
 // The repo checker's worker: loads Pyodide and wheelgap, fetches the repo's files from GitHub, each package's files
 // (for an input that doesn't list them) and the fixes' release lists from PyPI, and the gap wheel list from wheelgap's
 // gap wheel index (all from the browser, nothing goes through a server of ours), and runs driver.py on them.
-// Messages in: {id, type: "load", repo} | {id, type: "check", lockfile, options}. Out: {id, type, ...}.
+// A file dropped on the page (#332) is never sent anywhere: it stays in this worker, and is read like the same file in
+// a repo with no workflows or Dockerfiles. Only the package lookups a check makes leave the browser, as for a repo.
+// Messages in: {id, type: "load", repo} | {id, type: "load-local", files: [{name, bytes}]} | {id, type: "check",
+// lockfile, options}. Out: {id, type, ...}.
 
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
-import { rawUrl, trimProject, trimReleases, projectNameFromMetadata, metadataFiles, pickRequestedFile } from "./check-logic.mjs";
+import { rawUrl, trimProject, trimReleases, projectNameFromMetadata, metadataFiles, pickRequestedFile, githubRepo, canonicalName } from "./check-logic.mjs";
 
 // The wheelgap release the page runs; tests/test_check_driver.py tests driver.py against the same one.
 // When this changes, re-read what that release's pypi._fill_json_data, pypi._newest_matching, pypi._sha256,
@@ -26,8 +29,15 @@ let gapWheelList = null; // one request, including a failed one, for the life of
 
 let ready = null; // the driver module, once Pyodide and wheelgap are in
 let latestLoad = null; // the id of the newest load asked for: an older one that finishes later is dropped
-const loaded = new Map(); // by root folder: the loaded repo {owner, name, ref, root, fetched}; only the newest is kept
+const loaded = new Map(); // by root folder: the loaded repo {owner, name, ref, root, fetched, local?}; only the newest is kept
 const releases = new Map(); // PyPI release lists by name, kept across checks
+// Each looked-up package's GitHub repository (OWNER/NAME, or null), by canonical name, from the same PyPI answers:
+// the page's "ask upstream" links (#343). Kept across checks, like the release lists.
+const sourceRepos = new Map();
+function noteRepo(name, doc) {
+  const info = doc?.info;
+  if (info && !sourceRepos.has(canonicalName(name))) sourceRepos.set(canonicalName(name), githubRepo(info.project_urls, info.home_page));
+}
 
 const post = (msg) => self.postMessage(msg);
 
@@ -58,7 +68,7 @@ async function getJson(url) {
   } catch {
     throw new Failure("network", "Couldn't reach GitHub. Check your connection and try again.");
   }
-  if (r.status === 404) throw new Failure("not-found", "No such public repository (or branch). Private repos can't be read here: run uvx wheelgap in your checkout instead.");
+  if (r.status === 404) throw new Failure("not-found", "No such public repository (or branch). Private repos can't be read here: drop its lockfile on this page, or run uvx wheelgap in your checkout.");
   if (r.status === 429 || (r.status === 403 && r.headers.get("x-ratelimit-remaining") === "0")) {
     const reset = Number(r.headers.get("x-ratelimit-reset"));
     const when = reset ? new Date(reset * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "an hour";
@@ -101,6 +111,33 @@ function write(py, root, path, bytes) {
 function forget(py, root) {
   loaded.delete(root);
   py.pyimport("shutil").rmtree.callKwargs(root, { ignore_errors: true });
+}
+
+// A file a check reads: from GitHub at the loaded ref, or for dropped files (`repo.local`, name -> bytes) from those.
+// Nothing else of a dropped project can be read, so a file it names (a -r include, say) fails by its name.
+async function readFile(repo, path) {
+  if (!repo.local) return getText(rawUrl(repo, repo.ref, path));
+  const bytes = repo.local.get(path);
+  if (!bytes) throw new Failure("file", `${path} is needed too, and this page reads only the file dropped (and a pyproject.toml beside it). Run uvx wheelgap in your checkout instead.`);
+  return bytes;
+}
+
+// Dropped files (#332), as load() makes a repo ready for a check: plan() and detect() as for a repo whose root has
+// only these files, so the same file gets the same targets and answer. detect() runs before they're written, as a
+// repo's pyproject.toml isn't fetched for it; check() writes each one when it's read, from `local`.
+async function loadLocal(files, id) {
+  const { py, driver } = await ready;
+  const plan = JSON.parse(driver.plan(JSON.stringify(files.map((f) => f.name))));
+  const root = `/repos/${id}`;
+  py.FS.mkdirTree(`${root}/.git`); // wheelgap's walk up for settings stops here, as in a checkout
+  const detected = JSON.parse(driver.detect(root));
+  if (id !== latestLoad) {
+    forget(py, root);
+    throw new Failure("stale", "superseded by a newer load");
+  }
+  for (const old of [...loaded.keys()]) forget(py, old);
+  loaded.set(root, { owner: null, name: null, ref: null, root, fetched: new Set(), configs: plan.configs, local: new Map(files.map((f) => [f.name, f.bytes])) });
+  return { plan, detected, truncated: false, ref: null, root, fileInTree: true, projectName: null };
 }
 
 async function load(r, id, requestedFile = null) {
@@ -223,7 +260,7 @@ async function fetchConfigs(id, repo, lockfile) {
   await pool(near.filter((p) => !repo.fetched.has(p)), 4, async (p) => {
     let bytes;
     try {
-      bytes = await getText(rawUrl(repo, repo.ref, p));
+      bytes = await readFile(repo, p);
     } catch {
       return; // the driver sees it is missing and keeps the file private, or refuses a script lock's check
     }
@@ -251,7 +288,7 @@ async function workflowConfig(id, repo, lockfile, keep) {
     else {
       if (keep.includes(path)) return null; // fetchConfigs already tried, and will retry on the next check
       if (repo.workflowConfigs?.has(path)) return repo.workflowConfigs.get(path);
-      bytes = await getText(rawUrl(repo, repo.ref, path));
+      bytes = await readFile(repo, path);
     }
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -280,7 +317,7 @@ async function lookups(id, repo, lockfile, keep) {
     includes = true;
     if (!n.path || repo.fetched.has(n.path)) throw new Failure("file", n.error);
     post({ id, type: "progress", stage: "lockfile", path: n.path });
-    const bytes = await getText(rawUrl(repo, repo.ref, n.path));
+    const bytes = await readFile(repo, n.path);
     if (!loaded.has(repo.root)) throw new Failure("stale", "superseded by a newer load");
     write(py, repo.root, n.path, bytes);
     repo.fetched.add(n.path);
@@ -295,7 +332,7 @@ async function check(id, root, lockfile, options) {
   if (!repo) throw new Failure("state", "That repository is no longer loaded. Check it again.");
   if (!repo.fetched.has(lockfile)) {
     post({ id, type: "progress", stage: "lockfile", path: lockfile });
-    const bytes = await getText(rawUrl(repo, repo.ref, lockfile));
+    const bytes = await readFile(repo, lockfile);
     if (!loaded.has(root)) throw new Failure("stale", "superseded by a newer load"); // don't recreate a removed root
     write(py, repo.root, lockfile, bytes);
     repo.fetched.add(lockfile);
@@ -319,6 +356,7 @@ async function check(id, root, lockfile, options) {
         if (r.ok) {
           const doc = trimProject(await r.json());
           fetched[key] = doc;
+          noteRepo(l.name, doc);
           // A project's JSON (a range's lookup) has the release list fixes() asks PyPI for, so it's kept for that.
           // A pinned release's JSON has no release list: kept, it would stop fixes() from ever fetching one.
           if (!l.version && doc?.releases && !releases.has(l.name)) releases.set(l.name, doc.releases);
@@ -355,8 +393,11 @@ async function fixes(id, rows) {
   await pool(todo, 6, async (n) => {
     try {
       const r = await fetch(`https://pypi.org/pypi/${encodeURIComponent(n)}/json`);
-      if (r.ok) releases.set(n, trimReleases((await r.json()).releases ?? null));
-      else if (r.status === 404) releases.set(n, null);
+      if (r.ok) {
+        const doc = await r.json();
+        releases.set(n, trimReleases(doc?.releases ?? null));
+        noteRepo(n, doc);
+      } else if (r.status === 404) releases.set(n, null);
     } catch {
       // network trouble: not cached
     }
@@ -364,6 +405,16 @@ async function fixes(id, rows) {
   const have = Object.fromEntries(names.filter((n) => releases.get(n)).map((n) => [n, releases.get(n)]));
   if (id !== latestCheck) return {};
   return JSON.parse(driver.fixes(JSON.stringify(have), JSON.stringify(wanted)));
+}
+
+// The GitHub repositories known for the gap rows' packages (only those looked up on PyPI), for "ask upstream".
+function reposFor(rows) {
+  const out = {};
+  for (const r of rows) {
+    const repo = r.lookup && r.gaps.length ? sourceRepos.get(canonicalName(r.name)) : null;
+    if (repo) out[canonicalName(r.name)] = repo;
+  }
+  return out;
 }
 
 async function fetchGapWheels() {
@@ -409,6 +460,10 @@ self.onmessage = async ({ data }) => {
       latestLoad = id;
       latestCheck = null;
       post({ id, type: "loaded", ...(await load(data.repo, id, data.file || null)) });
+    } else if (type === "load-local") {
+      latestLoad = id;
+      latestCheck = null;
+      post({ id, type: "loaded", ...(await loadLocal(data.files, id)) });
     } else if (type === "check") {
       latestCheck = id;
       const result = await check(id, data.root, data.lockfile, data.options);
@@ -421,7 +476,7 @@ self.onmessage = async ({ data }) => {
         } catch {
           // a failed lookup leaves those rows "not looked up"; the result above stands
         }
-        post({ id, type: "fixes", fixes: found });
+        post({ id, type: "fixes", fixes: found, repos: reposFor(result.rows) });
         const gap = await gapWheels(id, await pendingList).catch(() => null);
         if (gap && latestCheck === id) post({ id, type: "gap-wheels", gapWheels: gap });
       }

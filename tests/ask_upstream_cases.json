@@ -1,0 +1,37 @@
+{
+  "comment": "The 'ask upstream' rules (#343), checked against both scripts/build_python315_page.py (github_repo, issue_search_url) and site/check/check-logic.mjs (githubRepo, issueSearchUrl), so the pages and the checker agree.",
+  "repos": [
+    {"project_urls": {"Source": "https://github.com/h5py/h5py"}, "home_page": null, "repo": "h5py/h5py"},
+    {"project_urls": {"Source Code": "https://github.com/a/b.git"}, "home_page": null, "repo": "a/b"},
+    {"project_urls": {"Repository": "https://github.com/a/b/tree/main/python"}, "home_page": null, "repo": "a/b"},
+    {"project_urls": {"source_code": "https://github.com/a/b?tab=readme-ov-file"}, "home_page": null, "repo": "a/b"},
+    {"project_urls": {"Source": "http://www.github.com/A/B#readme"}, "home_page": null, "repo": "A/B"},
+    {"project_urls": {"GitHub": "https://github.com/a/b"}, "home_page": null, "repo": "a/b"},
+    {"project_urls": {"Homepage": "https://github.com/amol-/dukpy"}, "home_page": null, "repo": "amol-/dukpy"},
+    {"project_urls": {"Download": "https://github.com/tensorflow/tensorflow/tags", "Homepage": "https://www.tensorflow.org/"}, "home_page": "https://www.tensorflow.org/", "repo": "tensorflow/tensorflow"},
+    {"project_urls": {"Homepage": "https://github.com/a/home", "Source": "https://github.com/a/src"}, "home_page": null, "repo": "a/src"},
+    {"project_urls": {"Source": "https://gitlab.com/a/b", "Homepage": "https://example.org/"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "  https://github.com/a/b\n"}, "home_page": null, "repo": "a/b"},
+    {"project_urls": null, "home_page": "https://github.com/x/y", "repo": "x/y"},
+    {"project_urls": {"Homepage": "https://example.org/"}, "home_page": "https://github.com/x/y", "repo": "x/y"},
+    {"project_urls": null, "home_page": null, "repo": null},
+    {"project_urls": {"Issues": "https://github.com/a/b/issues"}, "home_page": null, "repo": null},
+    {"project_urls": {"Changelog": "https://github.com/ag-ui-protocol/ag-ui/releases"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/sponsors/someone"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/Orgs/someone"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com@evil.example/a/b"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://evil.example/github.com/a/b"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/a/.."}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/a/b c"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/a/bé"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/a"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/-a/b"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://github.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/b"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "javascript:alert(1)//github.com/a/b"}, "home_page": null, "repo": null},
+    {"project_urls": {"Source": "https://gitlab.com/a/b", "Repository": "https://github.com/c/d"}, "home_page": null, "repo": "c/d"}
+  ],
+  "searches": [
+    {"repo": "h5py/h5py", "python": "3.15", "url": "https://github.com/h5py/h5py/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22"},
+    {"repo": "a/b", "python": "3.14t", "url": "https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20%223.14t%22"}
+  ]
+}

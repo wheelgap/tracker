@@ -248,6 +248,49 @@ export function isReadableFile(path) {
   return fileKind(path) !== null;
 }
 
+// --- A file dropped on the page (#332), for a project whose repo isn't public ---
+
+// The same limit as a repo's file (worker.mjs's MAX_FILE).
+export const MAX_DROP = 25 * 1024 * 1024;
+const DROP_NAMES = ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "pyproject.toml"];
+export const DROP_TYPES = "uv.lock, pylock.toml, poetry.lock, pdm.lock, requirements*.txt or pyproject.toml";
+const droppable = (name) => DROP_NAMES.includes(name) || /^requirements[A-Za-z0-9._-]*\.txt$/.test(name);
+
+// The files dropped or picked ({name, size} each) as the page checks them: {input, files} with `input` the file to
+// check and `files` every name to hand the worker, or {error} saying why not. One file, or one with the
+// pyproject.toml beside it (a poetry.lock's direct dependencies, a requirements file's or uv.lock's project settings),
+// read as it is read beside that file in a repo. The project's name for the card comes from that pyproject.toml too.
+export function droppedFiles(files) {
+  const list = [...(files || [])];
+  if (!list.length) return { error: "No file was dropped." };
+  if (list.length > 2) return { error: `Drop one file at a time (a ${DROP_TYPES}), with its pyproject.toml if it has one.` };
+  const bad = list.find((f) => !droppable(String(f?.name ?? "")));
+  if (bad) {
+    // A browser's second download of a file gets a number ("uv (1).lock"): the page reads it by its real name only.
+    const real = String(bad?.name ?? "").replace(/ ?\(\d+\)(?=\.[^.]+$)/, "");
+    if (real !== bad.name && droppable(real)) return { error: `${bad.name} isn't a file this page reads. Rename it to ${real} and drop it again.` };
+    return { error: `${bad?.name || "That file"} isn't a file this page reads. Drop a ${DROP_TYPES}.` };
+  }
+  const big = list.find((f) => !(f.size <= MAX_DROP));
+  if (big) return { error: `${big.name} is over 25 MB, too big to check in the browser. Run uvx wheelgap ${big.name} in your checkout instead.` };
+  const names = list.map((f) => f.name);
+  if (new Set(names).size < names.length) return { error: `Drop one ${names[0]}, not two.` };
+  if (list.length === 2) {
+    const other = names.find((n) => n !== "pyproject.toml");
+    if (!names.includes("pyproject.toml")) {
+      return { error: `Drop one file at a time, not ${names.join(" and ")}: only its pyproject.toml can come with it.` };
+    }
+    return { input: other, files: names };
+  }
+  return { input: names[0], files: names };
+}
+
+// The file the worker is told is loaded, as a repo's would be: plan()'s list for the dropped names, with the input
+// added when plan() doesn't list it by itself (pickRequestedFile()), so the dropped file is always the one checked.
+export function droppedPick(plan, input) {
+  return pickRequestedFile(plan.lockfiles, input, true, null);
+}
+
 // autoPick()'s `why` and `project`, only when it has them, so #229's answers keep their shape.
 const pickReason = (pick) => Object.fromEntries(["why", "project"].filter((k) => pick[k]).map((k) => [k, pick[k]]));
 
@@ -759,18 +802,104 @@ export function validIssuesUrl(url) {
   }
 }
 
+// --- "Ask upstream" (#343): the package's GitHub repository, from its PyPI project_urls, searched for open issues
+// that mention the Python. scripts/build_python315_page.py's github_repo() and issue_search_url() follow the same rules
+// (tests/ask_upstream_cases.json checks both).
+
+// A GitHub user or organization name (older ones, such as amol-, may end in a hyphen).
+const GITHUB_OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const GITHUB_REPO_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/;
+const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/;
+// Top-level github.com paths that are site pages, not a user or organization (wheelgap's pypi._GITHUB_RESERVED_PATHS).
+const GITHUB_RESERVED = new Set([
+  "about", "apps", "collections", "contact", "enterprise", "explore", "features", "join", "login", "marketplace",
+  "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "signup", "site", "sponsors",
+  "topics", "trending", "users",
+]);
+// project_urls labels that name the source repository, normalised as PEP 753 does (punctuation and whitespace removed,
+// lowercased), in order of preference. Download last: TensorFlow links its repository only as .../tags there.
+const SOURCE_LABELS = ["source", "sourcecode", "repository", "code", "github", "homepage", "download"];
+const LABEL_DROP = /[!-/:-@[-`{-~ \t\n\r\x0b\x0c]/g;
+
+// OWNER/NAME for a repository name the links can use: GitHub's owner rule, and neither part "." or "..".
+function githubRepoName(repo) {
+  if (typeof repo !== "string") return false;
+  const parts = repo.split("/");
+  return parts.length === 2 && GITHUB_OWNER.test(parts[0]) && REPO_PART.test(parts[1]) && parts[1] !== "." && parts[1] !== "..";
+}
+
+// The package's github.com repository as OWNER/NAME, from the first project_urls entry (then home_page) under a source
+// label that is a github.com repository URL; null when none is.
+export function githubRepo(projectUrls, homePage = null) {
+  const byLabel = new Map();
+  const add = (label, url) => {
+    const key = label.replace(LABEL_DROP, "").toLowerCase();
+    if (!byLabel.has(key)) byLabel.set(key, []);
+    byLabel.get(key).push(url.trim());
+  };
+  if (projectUrls && typeof projectUrls === "object" && !Array.isArray(projectUrls)) {
+    for (const [label, url] of Object.entries(projectUrls)) if (typeof url === "string") add(label, url);
+  }
+  if (typeof homePage === "string") add("homepage", homePage);
+  for (const label of SOURCE_LABELS) {
+    for (const url of byLabel.get(label) || []) {
+      const m = /^[\x21-\x7E]+$/.test(url) ? url.match(GITHUB_REPO_URL) : null;
+      if (!m || GITHUB_RESERVED.has(m[1].toLowerCase())) continue;
+      const repo = `${m[1]}/${m[2]}`;
+      if (githubRepoName(repo)) return repo;
+    }
+  }
+  return null;
+}
+
+// GitHub's search of the repository's open issues that mention the Python: where to +1 the issue that asks, or open
+// one with GitHub's own button. Never a prefilled new issue.
+export function issueSearchUrl(repo, python) {
+  return `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open "${python}"`)}`;
+}
+
+// The upstream issues the tracker already knows for Python 3.15 (data/python-3.15-upstream.json's packages, which the
+// page fetches from KNOWN_UPSTREAM_PATH), by canonical name, keeping only links to a GitHub issue or pull request.
+export const KNOWN_UPSTREAM_PATH = "../data/python-3.15-upstream.json";
+const KNOWN_ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/(issues|pull)\/[1-9][0-9]{0,9}$/;
+export function knownUpstream(doc) {
+  const out = {};
+  const packages = doc?.packages;
+  if (!packages || typeof packages !== "object" || Array.isArray(packages)) return out;
+  for (const [name, entry] of Object.entries(packages)) {
+    if (typeof entry?.url === "string" && KNOWN_ISSUE_URL.test(entry.url)) out[canonicalName(name)] = entry.url;
+  }
+  return out;
+}
+
+// The "ask upstream" link for a package: the known Python 3.15 issue when the tracker has one and the page shows 3.15,
+// else the search of its GitHub repository (`repos`: canonical name -> OWNER/NAME, from the worker); null without one.
+export function askUpstream(name, python, repos = null, known = null) {
+  const key = canonicalName(name || "");
+  if (!key || !python) return null;
+  if (python === "3.15" && known?.[key] && KNOWN_ISSUE_URL.test(known[key])) {
+    return { text: "ask upstream", href: known[key], rel: "noopener nofollow" };
+  }
+  const repo = repos?.[key];
+  return githubRepoName(repo) ? { text: "ask upstream", href: issueSearchUrl(repo, python), rel: "noopener nofollow" } : null;
+}
+
 // The links under a row's Fix text when no release fixes it (`none` or `loses`) and no gap wheel fills it: the
-// package's tracker page when the tracker has it, and its maintainers' issue tracker when that's known and valid.
-// `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets none.
-export function fixLinks(row, f, trackerPkg = null, gapWheels = null) {
+// package's tracker page when the tracker has it, and where to ask its maintainers: "ask upstream" (askUpstream():
+// `upstream` is {python, repos, known}) when its GitHub repository is known, else its issue tracker when that's known
+// and valid. `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets
+// none.
+export function fixLinks(row, f, trackerPkg = null, gapWheels = null, upstream = null) {
   if (!row || !f || row.lookup === false) return [];
   if (f.kind !== "none" && f.kind !== "loses") return [];
   if (gapWheels && gapWheelFixText(row, gapWheels)) return [];
   const links = [];
   const name = canonicalName(row.name || "");
   if (trackerPkg?.ok === true && name) links.push({ text: "coverage and build results", href: `../p/${name}/` });
+  const ask = upstream ? askUpstream(row.name, upstream.python, upstream.repos, upstream.known) : null;
   const issuesUrl = trackerPkg?.issues_url;
-  if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
+  if (ask) links.push(ask);
+  else if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
   return links;
 }
 
@@ -1235,7 +1364,9 @@ export function postTexts(card, urls) {
 // platforms, with lock= only when the file isn't the one the page picks by itself (`defaultLock`, as badgeMarkdown()
 // leaves it out). Then, for a site that counts the whole link, shorter ones: without the file, the repo on the card's
 // `python` alone (so Bluesky's question about a 3.14t card links to a 3.14t check), and the page's own address.
+// A dropped file (no `repo`) can't be checked again from a link, so its posts link to the page itself.
 export function shareUrls(repo, result, defaultLock = null, python = NEWEST_PYTHON) {
+  if (!repo) return [CHECK_URL];
   const pythons = sortPythons(result.targets.map((t) => t.python));
   const platforms = PLATFORMS.map(([p]) => p).filter((p) => result.targets.some((t) => t.platform === p));
   const lockfile = result.lockfile === defaultLock ? null : result.lockfile;
@@ -1256,7 +1387,9 @@ export function postLinks(posts) {
   };
 }
 
-export function cardFilename(repo, python) {
+// A dropped file's card is named for its project (`repo` null, `name` from its pyproject.toml, if any).
+export function cardFilename(repo, python, name = null) {
+  if (!repo) return `wheelgap-${canonicalName(name || "project")}-python-${python}.png`;
   return `wheelgap-${repo.owner}-${repo.name}-python-${python}.png`;
 }
 
