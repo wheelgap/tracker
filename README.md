@@ -51,6 +51,8 @@ In the repository, `data/campaigns/<id>.json` is a campaign's recorded starting 
 
 [Most-wanted wheels for Python 3.15](https://wheelgap.github.io/tracker/python-3.15/most-wanted/) ranks the packages with no Python 3.15 wheel in any release yet by the number of popular projects they block, then by those projects’ combined GitHub stars, with the projects’ known monthly PyPI downloads and the upstream issue where one is recorded. Two shorter lists follow it: packages a newer release already fixes, which the projects pin below, and releases whose Requires-Python leaves 3.15 out or that are the project’s own. Built by `scripts/build_python315_page.py` with the 3.15 projects page.
 
+[Python 3.16 wheels: a first look](https://wheelgap.github.io/tracker/python-3.16/) shows which of the 100 most downloaded packages with compiled wheels already ship wheels for Python 3.16 while it's a pre-release: per platform, a wheel built for it (`cp316`), a stable-ABI (`abi3`) or ABI-free one that installs on it anyway, or none, in each package's latest release. The nightly scan refreshes `data/python-3.16.json` with [`scripts/scan_python316.py`](scripts/scan_python316.py) (an optional step: if it fails, the previous file stays), and `scripts/build_python316_page.py` builds the page from it.
+
 `data/most-wanted.json` lists, for each target, the 50 most-downloaded packages with no wheel there (`source` or `missing`; `bundled` isn't a gap), by `rank`: `{"generated", "targets": {"3.13 musl-aarch64": [{rank, name, version, status}, ...], ...}}`. Packages whose lookup failed are left out. It's built when the site is published, by [`scripts/build_most_wanted.py`](scripts/build_most_wanted.py):
 
 ```sh
