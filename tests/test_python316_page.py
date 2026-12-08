@@ -73,7 +73,7 @@ def test_groups_headline_and_lede():
     g = page_mod.groups(data)
     assert {k: [p["name"] for p in v] for k, v in g.items()} == {
         "cp316": ["early-bird"], "everywhere": ["stable-abi"], "some": ["some-tool"], "none": ["waiting"]}  # fmt: skip
-    assert page_mod.headline(data) == "1 of the 4 top packages with compiled wheels already ship Python 3.16 wheels"
+    assert page_mod.headline(data) == "1 of the 4 top packages with compiled wheels already ships wheels built for Python 3.16"
     assert page_mod.lede(data) == (
         "Python 3.16 is in alpha: 3.16.0a2 came out on 10 November 2026. Of the 4 most downloaded PyPI packages with "
         "compiled wheels, 1 ships a wheel built for 3.16 (cp316) in the latest release. Of the others, 1 install on it "
@@ -85,7 +85,7 @@ def test_groups_headline_and_lede():
 def test_with_no_cp316_wheel_the_page_says_none():
     data = sample()
     data["packages"][0].update(results=dict(zip(PLATFORMS, ["none"] * 3)), uploaded=None)
-    assert page_mod.headline(data) == "None of the 4 top packages with compiled wheels ships a Python 3.16 wheel yet"
+    assert page_mod.headline(data) == "None of the 4 top packages with compiled wheels ships a wheel built for Python 3.16 yet"
     assert "none ships a wheel built for 3.16 (cp316) in its latest release yet. 1 install on it" in page_mod.lede(data)
     out = page_mod.page(data)
     assert "No package here has a wheel built for Python 3.16 (cp316) in its latest release yet." in out

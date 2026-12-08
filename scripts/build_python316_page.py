@@ -176,8 +176,8 @@ def groups(data: dict) -> dict[str, list[dict]]:
 def headline(data: dict) -> str:
     n, k = len(data["packages"]), len(groups(data)["cp316"])
     if not k:
-        return f"None of the {n:,} top packages with compiled wheels ships a Python 3.16 wheel yet"
-    return f"{k:,} of the {n:,} top packages with compiled wheels already ship Python 3.16 wheels"
+        return f"None of the {n:,} top packages with compiled wheels ships a wheel built for Python 3.16 yet"
+    return f"{k:,} of the {n:,} top packages with compiled wheels already {'ships' if k == 1 else 'ship'} wheels built for Python 3.16"
 
 
 def lede(data: dict) -> str:

@@ -34,7 +34,8 @@ MAX_FAILED = 5
 WORKERS = 8
 TIMEOUT = 20
 USER_AGENT = "wheelgap-tracker (+https://wheelgap.github.io/tracker/)"
-RELEASES_URL = "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=true"
+# All published releases, not only pre-releases: once 3.16.0 is out, the page must say so rather than name the last rc.
+RELEASES_URL = "https://www.python.org/api/v2/downloads/release/?is_published=true"
 RELEASE_NAME = re.compile(r"Python (3\.16\.\d+(?:(?:a|b|rc)\d+)?)")
 RANK = {"cp316": 3, "abi3": 2, "any": 1, "none": 0}
 
