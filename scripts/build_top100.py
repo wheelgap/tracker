@@ -1,14 +1,13 @@
 """The top-100 readiness grids: how many of the 100 most downloaded PyPI packages ship a wheel on every native
 platform for one Python (or on one platform), as one image people screenshot and share. Python 3.15's at
 /python-3.15/top-100/, free-threaded Python 3.14t's at /platforms/free-threaded/top-100/, and Windows on ARM's, for
-the newest regular Python in the scan, at /platforms/windows-arm/top-100/ (GRIDS).
+Python 3.15, at /platforms/windows-arm/top-100/ (GRIDS).
 
     python scripts/build_top100.py data/coverage.json _site [CARDS] [--python PYTHON --page PAGE [--platform KEY]]
 
---python and --page pick the grid: the Python to draw (a scan target's Python, e.g. 3.14t, or `newest` for the newest
-non-free-threaded one in the scan) and the page's path in the site; --platform (a scan platform, e.g. win-arm64)
-draws that one platform instead of every native one. Without them it's Python 3.15's. The grid's image is published
-next to its page's folder, as PAGE.png.
+--python and --page pick the grid: the Python to draw (a scan target's Python, e.g. 3.14t) and the page's path in
+the site; --platform (a scan platform, e.g. win-arm64) draws that one platform instead of every native one. Without
+them it's Python 3.15's. The grid's image is published next to its page's folder, as PAGE.png.
 
 Draws nothing itself: the grid is a link preview card (card()), drawn by scripts/share_cards.py's cards job from
 the same data and installed by the publish job's share_cards.py install step, like the other cards. This script is
@@ -53,7 +52,6 @@ BACK = {
     "platforms/free-threaded": "Free-threaded Python: where the top packages stand",
     "platforms/windows-arm": "Windows on ARM: where the top Python packages stand",
 }
-NEWEST = "newest"  # a grid's python: the newest non-free-threaded Python in the scan
 # What a one-platform grid's headline calls its platform, where that isn't build_pages.PLATFORM_NAMES' name, and the
 # colour its card names (share_cards.COLOURS; the grid itself is drawn green and orange).
 PLATFORM_WORDS = {"win-arm64": "Windows on ARM"}
@@ -63,17 +61,11 @@ PLATFORM_COLOURS = {"win-arm64": "win_arm64"}
 @dataclass(frozen=True)
 class Grid:
     """One grid: its page's path in the site, the Python it draws (fixed, so a page's shared links keep saying the
-    same Python whatever the scan adds, or NEWEST) and the one platform it draws, if not every native one."""
+    same Python whatever the scan adds) and the one platform it draws, if not every native one."""
 
     page: str
     python: str
     platform: str | None = None
-
-    def resolved(self, scan: dict) -> Grid:
-        """This grid with NEWEST replaced by the scan's newest non-free-threaded Python."""
-        if self.python != NEWEST:
-            return self
-        return Grid(self.page, build_badges.newest_non_free_threaded(scan["targets"]), self.platform)
 
     @property
     def url(self) -> str:
@@ -123,7 +115,7 @@ DEFAULT = Grid(PAGE, PYTHON)
 GRIDS = (
     DEFAULT,
     Grid("platforms/free-threaded/top-100", "3.14t"),
-    Grid("platforms/windows-arm/top-100", NEWEST, "win-arm64"),
+    Grid("platforms/windows-arm/top-100", "3.15", "win-arm64"),
 )
 
 
@@ -136,7 +128,7 @@ def load(path: Path) -> dict:
 
 
 def _indexes(scan: dict, grid: Grid) -> list[int]:
-    """The scan targets a (resolved) grid's squares are decided on."""
+    """The scan targets a grid's squares are decided on."""
     return [
         i
         for i, t in enumerate(scan["targets"])
@@ -150,7 +142,6 @@ def entries(scan: dict, grid: Grid = DEFAULT) -> tuple[str, str, list[dict], int
     """The grid's Python version, the scan's date, and the top 100 packages by download rank: each with
     its canonical name, whether it ships a wheel on every native platform for that Python (or the grid's one
     platform), and the display names of the platforms where it doesn't; and how many platforms that is."""
-    grid = grid.resolved(scan)
     python = grid.python
     indexes = _indexes(scan, grid)
     if not indexes:
@@ -216,7 +207,6 @@ def page(scan: dict, preview: dict | None = None, grid: Grid = DEFAULT) -> str:
     linked to its package page. preview is card() when the grid was published, else None (the site's og.png)."""
     e = html.escape
     python, date, found, total = entries(scan, grid)
-    grid = grid.resolved(scan)
     a_wheel, everywhere = grid.a_wheel, grid.everywhere
     root = grid.root
     ready = sum(1 for e in found if e["ready"])

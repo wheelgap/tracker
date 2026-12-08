@@ -388,10 +388,10 @@ class PageTests(unittest.TestCase):
 
     def test_links_its_top100_grid_once_it_exists(self):
         win = json.loads((ROOT / "data" / "upstream-fixes.json").read_text(encoding="utf-8"))
-        self.assertIn('<a href="top-100/">The top 100 PyPI packages on Windows on ARM, as one grid</a>',
+        self.assertIn('<a href="top-100/">The top 100 PyPI packages on Windows on ARM with Python 3.15, as one grid</a>',
                       build_windows_arm.page(win, {}, set(), top100=True))  # fmt: skip
         self.assertNotIn("top-100/", build_windows_arm.page(win, {}, set()))
-        self.assertIn(build_top100.Grid("platforms/windows-arm/top-100", "newest", "win-arm64"), build_top100.GRIDS)
+        self.assertIn(build_top100.Grid("platforms/windows-arm/top-100", "3.15", "win-arm64"), build_top100.GRIDS)
         with tempfile.TemporaryDirectory() as temp:
             site = Path(temp)
             args = (ROOT / "data/upstream-fixes.json", ROOT / "data/builds.json", ROOT / "data/coverage.json")

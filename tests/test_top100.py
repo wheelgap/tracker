@@ -377,19 +377,19 @@ class FreeThreadedTests(unittest.TestCase):
         self.assertNotIn("platforms/free-threaded/top-100", share_cards.cards(*DATA))
 
 
-WINDOWS_ARM = build_top100.Grid("platforms/windows-arm/top-100", "newest", "win-arm64")
+WINDOWS_ARM = build_top100.Grid("platforms/windows-arm/top-100", "3.15", "win-arm64")
 
 
 def arm_scan(results=None, pure=(), pythons=("3.14", "3.15")):
-    """100 packages with a wheel everywhere but on the newest Python's win-arm64, where results (name: result) says;
-    on older Pythons and the other platforms, a wheel."""
+    """100 packages with a wheel everywhere but on Python 3.15's win-arm64, where results (name: result) says; on the
+    other Pythons and platforms, a wheel."""
     results = results or {}
     labels = targets(pythons)
     packages = []
     for rank in range(1, 101):
         name = f"pkg-{rank:03d}"
         row = [
-            results.get(name, "wheel") if (t["python"], t["platform"]) == (pythons[-1], "win-arm64") else "wheel"
+            results.get(name, "wheel") if (t["python"], t["platform"]) == ("3.15", "win-arm64") else "wheel"
             for t in labels
         ]
         packages.append({
@@ -402,11 +402,11 @@ def arm_scan(results=None, pure=(), pythons=("3.14", "3.15")):
 
 
 class WindowsArmTests(unittest.TestCase):
-    """The Windows on ARM grid (#351): one platform, win-arm64, for the newest regular Python in the scan."""
+    """The Windows on ARM grid (#351): one platform, win-arm64, for Python 3.15."""
 
-    def test_count_is_win_arm64_on_the_newest_regular_python(self):
+    def test_count_is_win_arm64_on_python_315(self):
         data = arm_scan({"pkg-002": "source", "pkg-003": "missing"})
-        # A free-threaded Python newer than it doesn't count as the newest regular one.
+        # A free-threaded Python newer than it doesn't count.
         data["targets"].append({"label": "3.16t win-arm64", "python": "3.16t", "platform": "win-arm64"})
         for p in data["packages"]:
             p["results"].append("source")
@@ -420,11 +420,15 @@ class WindowsArmTests(unittest.TestCase):
             "98 of the top 100 PyPI packages ship Windows on ARM wheels for Python 3.15",
         )
 
-    def test_a_newer_python_moves_it(self):
+    def test_a_newer_python_doesnt_move_it(self):
+        # Pinned like the 3.15 grid (#353): a 3.16 pre-release in the scan, with no wheels yet, changes nothing.
         data = arm_scan({"pkg-001": "source"}, pythons=("3.14", "3.15", "3.16"))
+        index = next(i for i, t in enumerate(data["targets"]) if t["label"] == "3.16 win-arm64")
+        for p in data["packages"]:
+            p["results"][index] = "source"
         python, _, found, _ = build_top100.entries(data, WINDOWS_ARM)
-        self.assertEqual((python, sum(1 for e in found if e["ready"])), ("3.16", 99))
-        self.assertEqual(build_top100.card(data, WINDOWS_ARM)["grid"]["python"], "3.16")
+        self.assertEqual((python, sum(1 for e in found if e["ready"])), ("3.15", 99))
+        self.assertEqual(build_top100.card(data, WINDOWS_ARM)["grid"]["python"], "3.15")
 
     def test_only_win_arm64_decides_a_square(self):
         data = arm_scan()
@@ -505,7 +509,7 @@ class WindowsArmTests(unittest.TestCase):
         found = share_cards.cards(*DATA, ROOT / "data" / "python-3.15-projects.json", ROOT / "data" / "coverage.json")
         live = build_top100.card(build_top100.load(ROOT / "data" / "coverage.json"), WINDOWS_ARM)
         self.assertEqual(found["platforms/windows-arm/top-100"], live)
-        self.assertRegex(live["headline"], r"^\d+ of the top 100 PyPI packages ship Windows on ARM wheels for Python 3\.\d+$")
+        self.assertRegex(live["headline"], r"^\d+ of the top 100 PyPI packages ship Windows on ARM wheels for Python 3\.15$")
 
 
 class CommandLineTests(unittest.TestCase):
@@ -523,7 +527,7 @@ class CommandLineTests(unittest.TestCase):
     def test_platform_picks_one(self):
         self.assertEqual(
             build_top100.parse(
-                ["c.json", "_site", "--python", "newest", "--platform", "win-arm64", "--page", "platforms/windows-arm/top-100"]
+                ["c.json", "_site", "--python", "3.15", "--platform", "win-arm64", "--page", "platforms/windows-arm/top-100"]
             ),
             (["c.json", "_site"], WINDOWS_ARM),
         )
@@ -538,9 +542,9 @@ class CommandLineTests(unittest.TestCase):
             ["c.json", "_site", "--python", "3.14t", "--page", "/top-100"],
             ["c.json", "_site", "--python", "3.14t", "--page", "platforms//top-100"],
             ["c.json", "_site", "--platform", "win-arm64"],  # without --python and --page
-            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform", "pyodide"],
-            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform", "win-arm"],
-            ["c.json", "_site", "--python", "newest", "--page", "x/top-100", "--platform"],
+            ["c.json", "_site", "--python", "3.15", "--page", "x/top-100", "--platform", "pyodide"],
+            ["c.json", "_site", "--python", "3.15", "--page", "x/top-100", "--platform", "win-arm"],
+            ["c.json", "_site", "--python", "3.15", "--page", "x/top-100", "--platform"],
         ):
             with self.assertRaises(SystemExit, msg=argv):
                 build_top100.parse(argv)

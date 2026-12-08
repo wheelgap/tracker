@@ -486,8 +486,8 @@ def page(
     meta = (f'<p class="meta">From the maintainers\' repos as of {e(fetched)} and the build lab\'s results as of '
             f"{e(str(lab_updated(lab)) or '–')}.</p>")  # fmt: skip
     grid = (
-        '<p><a href="top-100/">The top 100 PyPI packages on Windows on ARM, as one grid</a>: which ship a wheel for '
-        "it, and how each of the rest installs.</p>"
+        '<p><a href="top-100/">The top 100 PyPI packages on Windows on ARM with Python 3.15, as one grid</a>: which '
+        "ship a wheel for it, and how each of the rest installs.</p>"
         if top100
         else ""
     )
