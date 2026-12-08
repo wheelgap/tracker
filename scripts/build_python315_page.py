@@ -17,6 +17,7 @@ that fails check() stops with an error, so the publish step can warn and leave t
 
 from __future__ import annotations
 
+import datetime
 import html
 import json
 import re
@@ -1011,6 +1012,17 @@ NOW = {"installs": "now installs from wheels", "blocked": "is newly blocked: it 
        "not counted": "is no longer counted"}  # fmt: skip
 
 
+def _real_date(day: str) -> bool:
+    """A YYYY-MM-DD that is a day on the calendar: _date() would fail on 2026-13-01, and the feed must never stop the page."""
+    if not DATE.fullmatch(day):
+        return False
+    try:
+        datetime.date.fromisoformat(day)
+    except ValueError:
+        return False
+    return True
+
+
 def check_changes(changes: object) -> list[str]:
     """What's wrong with the changes file's shape, or [] if the feed can be built from it."""
     if not isinstance(changes, list):
@@ -1021,7 +1033,7 @@ def check_changes(changes: object) -> list[str]:
             isinstance(c, dict)
             and safe_repo(c.get("repo"))
             and isinstance(c.get("date"), str)
-            and DATE.fullmatch(c["date"])
+            and _real_date(c["date"])
             and c.get("from") in STATUSES
             and c.get("to") in STATUSES
             and c["from"] != c["to"]

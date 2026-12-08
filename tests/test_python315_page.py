@@ -1195,6 +1195,7 @@ def test_the_feed_keeps_the_newest_checks():
     [
         {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "blocked"},
         {"repo": "a/b", "date": "6 Dec", "from": "blocked", "to": "installs"},
+        {"repo": "a/b", "date": "2026-13-01", "from": "blocked", "to": "installs"},
         {"repo": "../x", "date": "2026-12-06", "from": "blocked", "to": "installs"},
         {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "fixed"},
         "a/b",
