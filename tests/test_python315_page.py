@@ -1112,3 +1112,129 @@ def test_committed_ranking_only_ranks_missing_wheels():
 
 def build_pages_canonical(name):
     return page_mod.build_pages.canonical(name)
+
+
+# The changes feed (#325): python-3.15/feed.xml, from data/python-3.15-changes.json (#316) and the snapshot's date.
+ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def parse_feed(raw: bytes):
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(raw)
+    assert root.tag == f"{ATOM}feed"
+    for tag in ("title", "id", "updated", "author"):  # what Atom (RFC 4287) requires of a feed with no entry authors
+        assert root.find(f"{ATOM}{tag}") is not None, tag
+    assert {(link.get("rel"), link.get("href")) for link in root.findall(f"{ATOM}link")} == {
+        ("alternate", page_mod.URL), ("self", page_mod.FEED_URL)}  # fmt: skip
+    entries = root.findall(f"{ATOM}entry")
+    for entry in entries:
+        for tag in ("title", "id", "updated", "content"):
+            assert entry.find(f"{ATOM}{tag}") is not None, tag
+        assert entry.find(f"{ATOM}content").get("type") == "html"
+    assert len({e.find(f"{ATOM}id").text for e in entries}) == len(entries)
+    return root, entries
+
+
+def change(repo, date, frm, to):
+    return {"repo": repo, "date": date, "from": frm, "to": to}
+
+
+def test_without_a_changes_file_the_feed_has_the_snapshots_entry():
+    data = sample()
+    root, entries = parse_feed(page_mod.feed(data, []))
+    assert root.find(f"{ATOM}updated").text == "2026-12-06T00:00:00Z"
+    assert [e.find(f"{ATOM}title").text for e in entries] == [
+        "Python 3.15, checked on 6 December 2026: 5 of 6 popular projects can't install from wheels"]
+    content = entries[0].find(f"{ATOM}content").text
+    assert "As of this check, 5 of 6 popular projects can't install from prebuilt wheels on Python 3.15." in content
+
+
+def test_the_feed_has_an_entry_per_check_from_two_snapshots_changes():
+    # What #316's history records when the 6 Dec snapshot follows one from 29 Nov: the projects whose status changed.
+    previous = sample()
+    for p in previous["projects"]:
+        if p["repo"] == "big/works":
+            p["py315"], p["blockers"] = dict(ALL_FAIL), [blocker("numpy", "2.3.0")]
+        if p["repo"] == "onnx/user-a":
+            p["py315"], p["blockers"] = dict(FINE), []
+    assert page_mod.check(previous) == []
+    current = sample()
+    status = lambda p: "blocked" if False in p["py315"].values() else "installs"  # noqa: E731
+    before = {p["repo"]: status(p) for p in previous["projects"]}
+    changes = [change("old/one", "2026-11-22", "blocked", "not counted")] + [
+        change(p["repo"], current["generated"], before[p["repo"]], status(p))
+        for p in current["projects"] if before[p["repo"]] != status(p)
+    ]  # fmt: skip
+    root, entries = parse_feed(page_mod.feed(current, changes))
+    titles = [e.find(f"{ATOM}title").text for e in entries]
+    assert titles == [
+        "Python 3.15, checked on 6 December 2026: 1 project now installs from wheels and 1 project is newly blocked",
+        "Python 3.15, checked on 22 November 2026: 1 project is no longer counted",
+    ]
+    newest = entries[0].find(f"{ATOM}content").text
+    assert '<a href="https://wheelgap.github.io/tracker/python-3.15/p/big/works/">big/works</a> now installs from wheels' in newest
+    assert "onnx/user-a</a> is newly blocked: it can&#x27;t install from wheels" in newest
+    assert "As of this check, 5 of 6" in newest
+    older = entries[1].find(f"{ATOM}content").text
+    assert older == "<ul><li>old/one is no longer counted</li></ul>"  # gone from the snapshot: no page to link
+    assert entries[0].find(f"{ATOM}id").text == "tag:wheelgap.github.io,2026-12-06:tracker/python-3.15/2026-12-06"
+
+
+def test_the_feed_keeps_the_newest_checks():
+    data = sample()
+    changes = [change("big/works", f"2025-{m:02d}-{d:02d}", "blocked", "installs") for m in range(1, 13) for d in range(1, 29)]
+    changes += [change("big/works", f"2026-0{m}-01", "installs", "blocked") for m in range(1, 10)]
+    _, entries = parse_feed(page_mod.feed(data, changes))
+    dates = [e.find(f"{ATOM}updated").text[:10] for e in entries]
+    assert len(dates) == page_mod.FEED_DAYS and dates == sorted(dates, reverse=True) and dates[0] == "2026-12-06"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "blocked"},
+        {"repo": "a/b", "date": "6 Dec", "from": "blocked", "to": "installs"},
+        {"repo": "../x", "date": "2026-12-06", "from": "blocked", "to": "installs"},
+        {"repo": "a/b", "date": "2026-12-06", "from": "blocked", "to": "fixed"},
+        "a/b",
+    ],
+)
+def test_check_changes_refuses_other_shapes(bad):
+    assert page_mod.check_changes([bad])
+    assert page_mod.check_changes({"a": 1}) == ["not a list"]
+
+
+@pytest.mark.parametrize("content", ["not json", json.dumps([{"repo": "<b>/x"}])])
+def test_a_bad_changes_file_warns_and_the_feed_has_the_snapshot_only(tmp_path, capsys, content):
+    path = tmp_path / "python-3.15-projects.json"
+    path.write_text(json.dumps(sample()), encoding="utf-8")
+    (tmp_path / "python-3.15-changes.json").write_text(content, encoding="utf-8")
+    page_mod.build(path, tmp_path / "site")
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert len(entries) == 1
+    assert "the feed has the snapshot's entry only" in capsys.readouterr().err
+
+
+def test_the_build_writes_the_feed_from_the_changes_beside_the_data_and_the_page_links_it(tmp_path):
+    path = tmp_path / "python-3.15-projects.json"
+    path.write_text(json.dumps(sample()), encoding="utf-8")
+    (tmp_path / "python-3.15-changes.json").write_text(
+        json.dumps([change("win/only", "2026-12-06", "installs", "blocked")]), encoding="utf-8")
+    page_mod.build(path, tmp_path / "site")
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert "win/only" in entries[0].find(f"{ATOM}content").text
+    out = (tmp_path / "site" / "python-3.15" / "index.html").read_text(encoding="utf-8")
+    head = out.split("</head>")[0]
+    assert ('<link rel="alternate" type="application/atom+xml" title="Popular Python projects on Python 3.15: what '
+            'changed" href="feed.xml">') in head  # fmt: skip
+    assert '<a href="feed.xml">Follow changes</a>' in out
+    wanted = (tmp_path / "site" / "python-3.15" / "most-wanted" / "index.html").read_text(encoding="utf-8")
+    assert "feed.xml" not in wanted  # the one feed, advertised by the page it follows
+
+
+def test_the_committed_data_builds_a_feed(tmp_path):
+    page_mod.build(DATA, tmp_path / "site")
+    page_mod.UPSTREAM = {}
+    _, entries = parse_feed((tmp_path / "site" / "python-3.15" / "feed.xml").read_bytes())
+    assert entries[0].find(f"{ATOM}updated").text == "2026-12-06T00:00:00Z"

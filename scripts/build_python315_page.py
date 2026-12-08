@@ -4,7 +4,8 @@ which package stops it and whether a release with the wheel is already out.
 
     python3 scripts/build_python315_page.py data/python-3.15-projects.json _site [data/coverage.json]
 
-Writes <site>/python-3.15/index.html, the most-wanted Python 3.15 wheels (<site>/python-3.15/most-wanted/: the packages
+Writes <site>/python-3.15/index.html, its changes feed (<site>/python-3.15/feed.xml, from data/python-3.15-changes.json
+when there is one), the most-wanted Python 3.15 wheels (<site>/python-3.15/most-wanted/: the packages
 with no 3.15 wheel in any release yet, by the projects they block, apart from those a newer release already fixes), and
 a page of its own for each project (<site>/python-3.15/p/OWNER/NAME/, its row's status and blockers, to share), and adds
 them to <site>/sitemap.xml, so run it after build_pages.py, which writes the sitemap and the package pages the lists
@@ -20,6 +21,7 @@ import html
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -34,6 +36,7 @@ else:
 BASE = build_pages.BASE_URL
 URL = f"{BASE}python-3.15/"
 WANTED_URL = f"{URL}most-wanted/"
+FEED_URL = f"{URL}feed.xml"
 ROOT = "../"
 TITLE = "Popular Python projects on Python 3.15"
 TARGETS = ("linux-x86_64", "macos-arm64", "win-amd64")
@@ -949,11 +952,23 @@ def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozen
         + "</section>"
         + f'<p><a href="{ROOT}platforms/">Wheel coverage by platform</a> · <a href="{ROOT}">Search packages</a></p>'
     )
-    return _snapshot_page(data, TITLE, f"Can you install it on Python {data['python']}?", summary, content, URL, ROOT, preview)
+    return _snapshot_page(data, TITLE, f"Can you install it on Python {data['python']}?", summary, content, URL, ROOT, preview,
+                          feed=True)
 
 
-def _snapshot_page(data: dict, title: str, headline: str, summary: str, content: str, url: str, root: str, preview: dict | None) -> str:
+def _snapshot_page(data: dict, title: str, headline: str, summary: str, content: str, url: str, root: str, preview: dict | None,
+                   feed: bool = False) -> str:
+    """feed: the page advertises the changes feed (feed.xml, beside it) to feed readers and says so under its date."""
     e = html.escape
+    alternate = (
+        f'\n  <link rel="alternate" type="application/atom+xml" title="{e(FEED_TITLE, quote=True)}" href="feed.xml">'
+        if feed else ""
+    )
+    follow = (
+        '\n    <p class="meta"><a href="feed.xml">Follow changes</a>: an Atom feed with an entry each time the projects '
+        "are checked again, naming the ones that now install from wheels and the ones newly blocked.</p>"
+        if feed else ""
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -963,7 +978,7 @@ def _snapshot_page(data: dict, title: str, headline: str, summary: str, content:
   <title>{e(title)}</title>
   <meta name="description" content="{e(summary, quote=True)}">
 {build_campaigns.og_tags(title, summary, url, preview)}
-  <link rel="canonical" href="{e(url, quote=True)}">
+  <link rel="canonical" href="{e(url, quote=True)}">{alternate}
 {build_campaigns.stylesheets(root)}
   <link rel="icon" href="{root}favicon.svg" type="image/svg+xml">
 </head>
@@ -972,12 +987,137 @@ def _snapshot_page(data: dict, title: str, headline: str, summary: str, content:
   <header class="wrap" id="page_content">
     <h1>{e(headline)}</h1>
     <p class="lede">{e(summary)}</p>
-    {_meta(data)}
+    {_meta(data)}{follow}
   </header>
   <main class="wrap">{content}</main>
 {build_campaigns.FOOTER}
 </body></html>
 """
+
+
+# --- The changes feed (python-3.15/feed.xml, #325): an Atom entry for each check, from committed data only ---
+#
+# data/python-3.15-changes.json, beside the data file, is the append-only list #316 keeps (scripts/python315_changes.py):
+# one {"repo", "date", "from", "to"} per project whose status changed at a check, the statuses being "installs",
+# "blocked" and "not counted". Each date there is an entry naming its projects. The snapshot's own date always has one
+# too, with its counts, so the feed says when the page was last checked even when nothing changed (or before the
+# changes file exists: then it's the only entry).
+
+FEED_TITLE = "Popular Python projects on Python 3.15: what changed"
+ATOM = "http://www.w3.org/2005/Atom"
+STATUSES = ("installs", "blocked", "not counted")
+FEED_DAYS = 50  # entries in the feed, newest first; the changes file keeps them all
+NOW = {"installs": "now installs from wheels", "blocked": "is newly blocked: it can't install from wheels",
+       "not counted": "is no longer counted"}  # fmt: skip
+
+
+def check_changes(changes: object) -> list[str]:
+    """What's wrong with the changes file's shape, or [] if the feed can be built from it."""
+    if not isinstance(changes, list):
+        return ["not a list"]
+    problems = []
+    for i, c in enumerate(changes):
+        if not (
+            isinstance(c, dict)
+            and safe_repo(c.get("repo"))
+            and isinstance(c.get("date"), str)
+            and DATE.fullmatch(c["date"])
+            and c.get("from") in STATUSES
+            and c.get("to") in STATUSES
+            and c["from"] != c["to"]
+        ):
+            problems.append(f"[{i}] isn't a repo, a date and two different statuses")
+    return problems
+
+
+def load_changes(path: Path) -> list[dict]:
+    """The changes file's entries; [] when there is none yet. One that can't be read or fails check_changes() prints a
+    warning and the feed has the snapshot's entry only: the feed is extra, and never stops the page."""
+    if not path.is_file():
+        return []
+    try:
+        changes = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"::warning::build_python315_page: {path}: {error}; the feed has the snapshot's entry only", file=sys.stderr)
+        return []
+    if problems := check_changes(changes):
+        print(f"::warning::build_python315_page: {path}: {'; '.join(problems[:5])}; the feed has the snapshot's entry only",
+              file=sys.stderr)  # fmt: skip
+        return []
+    return changes
+
+
+def _feed_title(data: dict, day: str, changed: list[dict]) -> str:
+    py = data["python"]
+    if not changed:
+        n = numbers(data)
+        return f"Python {py}, checked on {_date(day)}: {n['blocked']:,} of {n['projects']:,} popular projects can't install from wheels"
+    parts = []
+    for status, one, many in (
+        ("installs", "now installs from wheels", "now install from wheels"),
+        ("blocked", "is newly blocked", "are newly blocked"),
+        ("not counted", "is no longer counted", "are no longer counted"),
+    ):
+        k = sum(c["to"] == status for c in changed)
+        if k:
+            parts.append(f"{_plural(k, 'project', 'projects')} {one if k == 1 else many}")
+    return f"Python {py}, checked on {_date(day)}: {_join(parts)}"
+
+
+def _feed_content(data: dict, day: str, changed: list[dict]) -> str:
+    """The entry's HTML (escaped again by the XML): each project that changed, linked to its own page while the snapshot
+    still has it; and on the snapshot's own date, its counts."""
+    e = html.escape
+    pages = {p["repo"].lower(): p["repo"] for p in data["projects"]}
+    items = []
+    for c in sorted(changed, key=lambda c: (STATUSES.index(c["to"]), c["repo"].lower())):
+        name = e(c["repo"])
+        if (repo := pages.get(c["repo"].lower())) is not None:
+            name = f'<a href="{e(URL + "p/" + repo + "/", quote=True)}">{name}</a>'
+        items.append(f"<li>{name} {e(NOW[c['to']])}</li>")
+    out = f"<ul>{''.join(items)}</ul>" if items else ""
+    if day == data["generated"]:
+        n = numbers(data)
+        out += (
+            f"<p>As of this check, {n['blocked']:,} of {n['projects']:,} popular projects can't install from prebuilt "
+            f"wheels on Python {e(data['python'])}. "
+            f'<a href="{e(URL, quote=True)}">The full list</a>.</p>'
+        )
+    return out
+
+
+def feed(data: dict, changes: list[dict]) -> bytes:
+    """The Atom feed: an entry per date in changes (newest first, FEED_DAYS of them) and one for the snapshot's date."""
+    by_day: dict[str, list[dict]] = {}
+    for c in changes:
+        by_day.setdefault(c["date"], []).append(c)
+    by_day.setdefault(data["generated"], [])
+    days = sorted(by_day, reverse=True)[:FEED_DAYS]
+    ET.register_namespace("", ATOM)
+
+    def add(parent: ET.Element, tag: str, text: str | None = None, **attrs: str) -> ET.Element:
+        node = ET.SubElement(parent, f"{{{ATOM}}}{tag}", attrs)
+        node.text = text
+        return node
+
+    root = ET.Element(f"{{{ATOM}}}feed")
+    add(root, "title", FEED_TITLE)
+    add(root, "subtitle", "When the most-starred Python projects on GitHub start or stop installing from prebuilt "
+        f"wheels on Python {data['python']}, at each check of the wheelgap tracker's Python {data['python']} page.")  # fmt: skip
+    add(root, "link", rel="alternate", type="text/html", href=URL)
+    add(root, "link", rel="self", type="application/atom+xml", href=FEED_URL)
+    add(root, "id", FEED_URL)
+    add(root, "updated", f"{days[0]}T00:00:00Z")
+    add(add(root, "author"), "name", "wheelgap tracker")
+    for day in days:
+        entry = add(root, "entry")
+        add(entry, "title", _feed_title(data, day, by_day[day]))
+        add(entry, "link", rel="alternate", type="text/html", href=URL)
+        add(entry, "id", f"tag:wheelgap.github.io,{day}:tracker/python-{data['python']}/{day}")
+        add(entry, "updated", f"{day}T00:00:00Z")
+        add(entry, "content", _feed_content(data, day, by_day[day]), type="html")
+    ET.indent(root)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
 # --- A page and a card for each project (python-3.15/p/OWNER/NAME/), from its row's data and wording ---
@@ -1428,6 +1568,8 @@ def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
     pages = frozenset(n for n in names if (site / "p" / n / "index.html").is_file())
     path = out / "index.html"
     path.write_text(page(data, preview, pages), encoding="utf-8")
+    # The changes feed, from data/python-3.15-changes.json beside the data file when there is one (#316).
+    (out / "feed.xml").write_bytes(feed(data, load_changes(data_path.with_name("python-3.15-changes.json"))))
     wanted = out / "most-wanted"
     wanted.mkdir(exist_ok=True)
     wanted_preview = most_wanted_card(data) if (wanted / "og.png").is_file() else None
