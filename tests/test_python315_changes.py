@@ -151,13 +151,32 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("nothing to compare", result)
         self.assertFalse(self.changes.exists())
 
-    def test_a_different_wheelgap_is_not_the_projects_change(self):
+    def test_a_different_wheelgap_still_compares_the_projects(self):
+        # wheelgap ships every couple of days and uv about weekly: gating on them would skip nearly every weekly check.
         previous = self.snapshot(
             "previous.json", projects=[project("a/b", [True, False, True])], generated="2026-12-01", wheelgap="0.11.0"
         )
+        current = self.snapshot("projects.json", projects=[project("a/b", [True, True, True])], wheelgap="0.12.0")
+        self.assertEqual(
+            python315_changes.update(previous, current, self.changes)["entries"],
+            [{"repo": "a/b", "date": "2026-12-08", "from": "blocked", "to": "installs"}],
+        )
+
+    def test_a_different_python_version_is_not_the_projects_change(self):
+        previous = self.snapshot(
+            "previous.json", projects=[project("a/b", [True, False, True])], generated="2026-12-01", python="3.16"
+        )
         current = self.snapshot("projects.json", projects=[project("a/b", [True, True, True])])
         result = python315_changes.update(previous, current, self.changes)
-        self.assertIn("wheelgap", result)
+        self.assertIn("python", result)
+        self.assertFalse(self.changes.exists())
+
+    def test_an_unreadable_previous_snapshot_fails_before_status(self):
+        previous = self.root / "previous.json"
+        previous.write_text('{"projects": [{"repo": "a/b"}]}', encoding="utf-8")
+        current = self.snapshot("projects.json", projects=[project("a/b", [True, True, True])])
+        with self.assertRaises(SystemExit):
+            python315_changes.update(previous, current, self.changes)
         self.assertFalse(self.changes.exists())
 
     def test_a_changes_file_it_cannot_read_is_not_overwritten(self):
