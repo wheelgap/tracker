@@ -356,7 +356,7 @@ CHECK = build_platform_pages.check_box(
 
 def page(
     data: dict, lab: dict[str, dict[str, dict]], page_names: set[str], proofs: list[dict] | None = None,
-    preview: dict | None = None, top100: bool = False,
+    preview: dict | None = None, top100: bool = False, projects: bool = False,
 ) -> str:
     """share: the page's link preview card (card()), when share_cards.py put its image in the site. top100: link
     the free-threaded top-100 grid (build_top100.py), which the publish step builds first."""
@@ -388,6 +388,8 @@ def page(
     content = (
         CHECK
         + grid
+        + (f'<p><a href="{ROOT}python-3.14t/">Popular Python projects on free-threaded 3.14t</a></p>'
+           if projects else "")
         + '<section aria-labelledby="headline"><h2 id="headline">Where they stand</h2>'
         + _stats(counts)
         + f'<p class="note">Out of the top {len(records):,} by downloads. Each row says what to change: a diff '
@@ -445,7 +447,8 @@ def build(
         except (SystemExit, ValueError, OSError) as error:
             print(f"::warning::build_free_threaded: no link preview card ({error}), so the page uses the site's og.png")
     top100 = (out / "top-100" / "index.html").is_file()  # build_top100.py, run first
-    path.write_text(page(data, lab, page_names, proofs, preview, top100), encoding="utf-8")
+    projects = (site / "python-3.14t" / "index.html").is_file()
+    path.write_text(page(data, lab, page_names, proofs, preview, top100, projects), encoding="utf-8")
     build_campaigns.add_to_sitemap(site, [URL])
     return path
 

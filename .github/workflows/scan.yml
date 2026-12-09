@@ -334,7 +334,7 @@ jobs:
         run: |
           uv run --no-project --with "$PILLOW" python scripts/share_cards.py draw cards \
             data/upstream-fixes.json data/upstream-fixes-freethreaded.json data/builds.json data/upstream-proofs.json data/timeline.json \
-            data/python-3.15-projects.json data/coverage.json \
+            data/python-3.15-projects.json data/coverage.json data/python-3.14t-projects.json \
             || echo "::warning::Couldn't draw every link preview card; the pages without one use the site's og.png."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -384,7 +384,7 @@ jobs:
           # 1280x640 PNG drawn from the card this data gives; otherwise it warns and that page keeps the site's og.png.
           python3 scripts/share_cards.py install "$RUNNER_TEMP/cards" _site \
             data/upstream-fixes.json data/upstream-fixes-freethreaded.json data/builds.json data/upstream-proofs.json data/timeline.json \
-            data/python-3.15-projects.json data/coverage.json \
+            data/python-3.15-projects.json data/coverage.json data/python-3.14t-projects.json \
             || echo "::warning::share_cards install failed, so the pages use the site's og.png"
           python3 scripts/build_lookup.py data/coverage.json _site/data/packages
           python3 scripts/build_csv.py data/coverage.json _site/data/coverage.csv \
@@ -423,6 +423,10 @@ jobs:
           # only if it was built.
           if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python 3.15 --platform win-arm64 --page platforms/windows-arm/top-100; then
             echo "::warning::build_top100 failed, so the Windows on ARM top-100 page isn't published this time"
+          fi
+          # Publish the committed Python 3.14t projects snapshot.
+          if ! python3 scripts/build_python315_page.py data/python-3.14t-projects.json _site data/coverage.json; then
+            echo "::warning::Python 3.14t projects page was not published"
           fi
           # Extra page, from the committed data/upstream-fixes-freethreaded.json (upstream-fixes.yml refreshes it weekly;
           # this never fetches), the lab's data/builds.json and the proofs. First of the three it's linked from (the

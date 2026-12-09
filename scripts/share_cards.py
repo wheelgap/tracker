@@ -72,7 +72,7 @@ SCALE = 2  # drawn at twice the size and scaled down, so the lines and the logo'
 
 def cards(
     fixes: Path, ft_fixes: Path, builds: Path, proofs: Path, timeline: Path, python315: Path | None = None,
-    coverage: Path | None = None,
+    coverage: Path | None = None, python314t: Path | None = None,
 ) -> dict[str, dict | str]:
     """Each page's card (its path in the site: the card), or why there's none, from the files the pages are built
     from, read by the pages' own load()."""
@@ -84,6 +84,10 @@ def cards(
         "platforms/history": lambda: build_platform_history.card(build_platform_history.load(timeline)),
     }
     out: dict[str, dict | str] = {}
+    if python314t is not None:
+        makers["python-3.14t"] = lambda: build_python315_page.card(
+            build_python315_page.load(python314t)
+        )
     if python315 is not None:
         try:
             data = build_python315_page.load(python315)
@@ -480,7 +484,7 @@ def main(argv: list[str]) -> int:
             sys.exit("share_cards: --fonts needs a directory")
         fonts_dir = Path(args[at + 1])
         del args[at : at + 2]
-    if len(args) in (7, 8, 9) and args[0] == "draw":
+    if len(args) in (7, 8, 9, 10) and args[0] == "draw":
         out, data = Path(args[1]), [Path(a) for a in args[2:]]
         found = cards(*data)
         try:
@@ -500,7 +504,7 @@ def main(argv: list[str]) -> int:
                 print(f"::warning::share_cards: couldn't draw the {page} card: {error}")
                 failed += 1
         return 1 if failed else 0
-    if len(args) in (8, 9, 10) and args[0] == "install":
+    if len(args) in (8, 9, 10, 11) and args[0] == "install":
         drawn, site, data = Path(args[1]), Path(args[2]), [Path(a) for a in args[3:]]
         for page in install(drawn, site, cards(*data)):
             print(f"share cards: installed {site / page / 'og.png'}")

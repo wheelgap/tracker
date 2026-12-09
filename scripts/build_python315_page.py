@@ -1139,6 +1139,62 @@ def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozen
         + "</section>"
         + f'<p><a href="{ROOT}platforms/">Wheel coverage by platform</a> · <a href="{ROOT}">Search packages</a></p>'
     )
+    if data["python"] == "3.14t":
+        # The 3.14t snapshot rechecks the original 3.15 sample.
+        # Do not present the earlier survey's methodology as new evidence.
+        def replace_section(content: str, key: str, replacement: str) -> str:
+            beginning = content.index(f'<section aria-labelledby="{key}">')
+            ending = content.index("</section>", beginning) + len("</section>")
+            return content[:beginning] + replacement + content[ending:]
+
+        if not n["blocked"]:
+            content = replace_section(
+                content, "blocked",
+                '<section aria-labelledby="blocked">'
+                '<h2 id="blocked">Projects blocked on 3.14t</h2>'
+                '<p>No 3.14t-only wheel-resolution blockers were observed '
+                'in this rechecked sample.</p></section>',
+            )
+            content = replace_section(
+                content, "packages",
+                '<section aria-labelledby="packages">'
+                '<h2 id="packages">Blocking packages</h2>'
+                '<p>No additional blockers were identified in this sample.</p>'
+                '</section>',
+            )
+
+        method = (
+            '<section aria-labelledby="method">'
+            '<h2 id="method">How this was checked</h2>'
+            '<p>This is a preliminary recheck of 115 projects from the '
+            'Python 3.15 projects snapshot, not a fresh selection of all '
+            '306 original candidates. The 91 pinned PyPI installations '
+            'and 24 repository dependency files were compared on Linux '
+            'x86_64, macOS ARM64 and Windows x86_64.</p>'
+            '<p>Wheel-only dependencies were resolved with uv using '
+            '<code>--no-build</code>. Regular CPython 3.14 was compared '
+            'with a verified free-threaded CPython 3.14t interpreter '
+            'using <code>--python</code> and '
+            '<code>--python-platform</code>. A separate pip check using '
+            '<code>--only-binary=:all: --abi cp314t</code> confirmed '
+            'the ABI distinction on grpcio 1.86.0.</p>'
+            '<p>66 projects were counted, while 49 of the rechecked '
+            'projects did not resolve from wheels on regular 3.14 '
+            'and were excluded. The 191 previously excluded candidates '
+            'were not re-evaluated. No project-level 3.14t-only blocker '
+            'was found in this sample; this is not evidence that all '
+            'popular projects support free-threaded Python.</p>'
+            f'<p>Source: <a href="{ROOT}data/python-3.14t-projects.json">'
+            'Python 3.14t snapshot</a>.</p>'
+            '</section>'
+        )
+        content = replace_section(content, "method", method)
+        content = (
+            f'<p><a href="{ROOT}platforms/free-threaded/">'
+            'Free-threaded Python platform readiness</a></p>'
+            + content
+        )
+
     if any("area" in p for p in data["projects"]):
         content = area_navigation() + content
     return _snapshot_page(data, f"Popular Python projects on Python {data['python']}", f"Can you install it on Python {data['python']}?", summary, content, _page_url(data), ROOT, preview,

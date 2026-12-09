@@ -362,13 +362,18 @@ def test_share_cards_makes_its_card_only_when_given_the_file(tmp_path):
 def test_the_workflow_draws_its_card_and_builds_it_after_the_cards_are_installed():
     scan = (ROOT / ".github/workflows/scan.yml").read_text(encoding="utf-8")
     cards = scan.split("\n  cards:\n")[1].split("\n  publish:\n")[0]
-    files = "data/timeline.json \\\n            data/python-3.15-projects.json data/coverage.json \\"
+    files = "data/timeline.json \\\n            data/python-3.15-projects.json data/coverage.json data/python-3.14t-projects.json \\"
     assert files in cards
     step = scan.split("\n  publish:\n")[1].split("- name: Assemble the site")[1]
     install = step.index("scripts/share_cards.py install")
     assert files in step[install:]  # the same files as the draw, so the cards it recomputes are the ones drawn
     assert install < step.index("python3 scripts/build_python315_page.py data/python-3.15-projects.json _site data/coverage.json")
 
+
+    assert (
+        step.index("scripts/build_python315_page.py data/python-3.14t-projects.json")
+        < step.index("scripts/build_free_threaded.py")
+    )
 
 def test_a_long_blocker_list_shows_the_failing_ones_first_and_says_how_many_more():
     data = sample()
@@ -1550,3 +1555,14 @@ def test_partly_classified_or_invalid_data_does_not_lose_projects():
     assert any("projects[1].area " in e for e in errors)
     assert any("projects[2].area " in e for e in errors)
     assert not any("projects[0].area " in e for e in errors)
+
+
+def test_python314t_committed_snapshot_and_preview_card():
+    snapshot = ROOT / "data/python-3.14t-projects.json"
+    data = page_mod.load(snapshot)
+
+    assert data["python"] == "3.14t"
+    assert page_mod.check(data) == []
+
+    found = share_cards.cards(*FIXED, python314t=snapshot)
+    assert found["python-3.14t"] == page_mod.card(data)
