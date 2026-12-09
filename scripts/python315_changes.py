@@ -13,7 +13,9 @@ A status is the project's own row in one word: "installs" when every target that
 "blocked" when any of them needs a source build or fails, "not counted" when nothing was counted (the page says the
 same three things). A target that wasn't counted says nothing either way, so it never turns a row into a change.
 
-A snapshot from another wheelgap or uv is not compared at all: the differences would be the tool's, not the projects'.
+Only the Python version, the baselines and the targets decide whether two files describe the same measurement. A different
+wheelgap or uv is still compared: both are bumped every few days, so gating a weekly check on them would skip nearly every
+week, and neither changes what a project's row says.
 Repos that only one of the files has are skipped, since a new or a dropped repo is not a status change. A changes file
 that can't be read is not overwritten - the check stops instead, because the history it holds can't be rebuilt.
 """
@@ -96,8 +98,8 @@ def update(previous_path: Path, current_path: Path, changes_path: Path) -> dict 
     changes = read_changes(changes_path)
     if not previous_path.exists():
         return f"no {previous_path}, nothing to compare"
-    previous = json.loads(previous_path.read_text(encoding="utf-8"))
-    for key in ("wheelgap", "uv"):
+    previous = page.load(previous_path)  # the page's check here too: an unreadable snapshot fails loudly, not with a KeyError in status()
+    for key in ("python", "baselines", "targets"):
         if previous.get(key) != current.get(key):
             return f"{key} {previous.get(key)} -> {current.get(key)}, so differences aren't the projects'"
     day = current["generated"][:10]
