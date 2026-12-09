@@ -1,18 +1,24 @@
-"""Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded and Platform history pages, from
-the same data and the same functions as the pages (each page module's card()), so a card's numbers are the page's.
+"""Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
+pages, for each project's page under python-3.15/p/ and each most-wanted package's page under python-3.15/most-wanted/,
+for the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100 and
+platforms/windows-arm/top-100), and for the top 500 package pages (p/NAME/), from the same data
+and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
+numbers are the page's.
 
     # The publish workflow's cards job: draw each card. Needs Pillow and the DejaVu fonts (the runner's
     # fonts-dejavu-core, or --fonts DIR with DejaVuSans.ttf, DejaVuSans-Bold.ttf, DejaVuSansMono.ttf and
     # DejaVuSansMono-Bold.ttf).
-    python scripts/share_cards.py draw OUT FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315] [--fonts DIR]
+    python scripts/share_cards.py draw OUT FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315 [COVERAGE]] [--fonts DIR]
 
     # The publish job, standard library only, before the three pages are built: copy each card into the site, but
     # only if it was drawn from the card this data gives (OUT/<page>/card.json) and is a 1280x640 PNG.
-    python scripts/share_cards.py install OUT SITE FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315]
+    python scripts/share_cards.py install OUT SITE FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315 [COVERAGE]]
 
 FIXES and FT_FIXES are data/upstream-fixes.json and data/upstream-fixes-freethreaded.json, BUILDS data/builds.json,
 PROOFS data/upstream-proofs.json and TIMELINE data/timeline.json; PYTHON315, if given, is
-data/python-3.15-projects.json, for the Python 3.15 projects page's card (build_python315_page.py). Each page links its own card only if its og.png is
+data/python-3.15-projects.json, for the Python 3.15 projects page's card and one for each project's page
+(build_python315_page.py); COVERAGE, data/coverage.json, gives the download ranks a project's card names its blockers
+in (draw and install must both be given it, or neither). Each page links its own card only if its og.png is
 in the site (build_windows_arm.py, build_free_threaded.py --timeline, build_platform_history.py); a card that wasn't
 drawn or installed warns, and that page keeps the site's og.png. The draw step runs third-party code (Pillow), so it
 is a job of its own with a read-only token, and install trusts nothing it uploaded beyond a PNG it checks.
@@ -28,14 +34,16 @@ import zlib
 from pathlib import Path
 
 if __package__:  # imported as scripts.share_cards (the tests)
-    from . import build_free_threaded, build_platform_history, build_python315_page, build_windows_arm
+    from . import build_free_threaded, build_platform_history, build_python315_page, build_top100, build_windows_arm
 else:
     import build_free_threaded
     import build_platform_history
     import build_python315_page
+    import build_top100
     import build_windows_arm
 
 WIDTH, HEIGHT = 1280, 640
+TOP_PACKAGES = 500  # the package pages that get their own card, by downloads (more would bloat the publish artifact)
 MAX_PNG = 1_000_000  # bytes; a card is about 60 KB
 MAX_JSON = 200_000
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")  # Ubuntu's fonts-dejavu-core, on GitHub's ubuntu runners
@@ -63,7 +71,8 @@ SCALE = 2  # drawn at twice the size and scaled down, so the lines and the logo'
 
 
 def cards(
-    fixes: Path, ft_fixes: Path, builds: Path, proofs: Path, timeline: Path, python315: Path | None = None
+    fixes: Path, ft_fixes: Path, builds: Path, proofs: Path, timeline: Path, python315: Path | None = None,
+    coverage: Path | None = None,
 ) -> dict[str, dict | str]:
     """Each page's card (its path in the site: the card), or why there's none, from the files the pages are built
     from, read by the pages' own load()."""
@@ -74,9 +83,48 @@ def cards(
         ),
         "platforms/history": lambda: build_platform_history.card(build_platform_history.load(timeline)),
     }
-    if python315 is not None:  # the Python 3.15 projects page (build_python315_page.py), when its data is given
-        makers["python-3.15"] = lambda: build_python315_page.card(build_python315_page.load(python315))
     out: dict[str, dict | str] = {}
+    if python315 is not None:
+        try:
+            data = build_python315_page.load(python315)
+        except SystemExit as error:
+            out["python-3.15"] = str(error)  # No project or ranking pages can be built without this data.
+            data = {"projects": []}
+        else:
+            build_python315_page.load_upstream(python315.with_name("python-3.15-upstream.json"))
+            makers["python-3.15"] = lambda: build_python315_page.card(data)
+            makers["python-3.15/most-wanted"] = lambda: build_python315_page.most_wanted_card(data)
+            for row in build_python315_page.wanted_packages(data):  # one card per ranked package (#352)
+                page = f"python-3.15/most-wanted/{row['key']}"
+                makers[page] = lambda row=row: build_python315_page.wanted_package_card(data, row)
+        ranks = build_python315_page.load_ranks(coverage) if data["projects"] else {}
+        for project in data["projects"]:  # each project's page, python-3.15/p/OWNER/NAME, but those with no card
+            if project["repo"] in build_python315_page.NO_CARD:
+                continue
+            page = build_python315_page.project_url(project).removeprefix(build_python315_page.BASE).strip("/")
+            makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
+    if coverage is not None:  # the top-100 readiness grids (build_top100.py), drawn from the same scan
+        for grid in build_top100.GRIDS:
+            makers[grid.page] = lambda grid=grid: build_top100.card(build_top100.load(coverage), grid)
+    if coverage is not None:  # each package page's own card, for the top 500 by downloads (build_pages.py)
+        # Imported here: build_pages doesn't import this module.
+        if __package__:
+            from . import build_pages
+        else:
+            import build_pages
+        try:
+            scan = json.loads(coverage.read_text(encoding="utf-8"))
+            python = build_pages.newest_non_free_threaded(scan["targets"])
+        except (OSError, ValueError, SystemExit, TypeError, KeyError, AttributeError) as error:
+            print(f"::warning::share_cards: no package cards ({error})")
+            scan = None
+        if scan is not None:
+            top = sorted((p for p in scan["packages"] if p["rank"] <= TOP_PACKAGES), key=lambda p: p["rank"])
+            for p in top:
+                if p.get("error"):
+                    continue  # no answer to put on a card
+                page = f"p/{build_pages.canonical(p['name'])}"
+                makers[page] = lambda p=p: build_pages.package_card(p, scan, python)
     for page, make in makers.items():
         try:
             card = make()
@@ -133,6 +181,9 @@ def install(drawn: Path, site: Path, found: dict[str, dict | str]) -> list[str]:
     """Copy each checked card into the site as <site>/<page>/og.png; warn about the rest. The pages installed."""
     done = []
     for page, card in found.items():
+        if not page or {"", ".", ".."} & set(page.split("/")):  # never outside the site (the pages' check() refuses these)
+            print(f"::warning::share_cards: not using a card for {page!r}, which isn't a page's folder")
+            continue
         if isinstance(card, str):
             print(f"::warning::share_cards: no link preview card for {page} ({card}), so it uses the site's og.png")
             continue
@@ -173,6 +224,7 @@ class Canvas:
         self.fonts = fonts
         self._cache: dict[tuple[str, int], object] = {}
         self.drawn: list[str] = []
+        self.boxes: list[tuple[float, float, float, float]] = []  # each text's (left, top, right, bottom), for the tests
 
     def font(self, kind: str, size: int):
         if (kind, size) not in self._cache:
@@ -185,6 +237,8 @@ class Canvas:
     def text(self, x: float, y: float, text: str, kind: str, size: int, colour: str, anchor: str = "la") -> None:
         self.draw.text((x * SCALE, y * SCALE), text, font=self.font(kind, size), fill=colour, anchor=anchor)
         self.drawn.append(text)
+        box = self.draw.textbbox((x * SCALE, y * SCALE), text, font=self.font(kind, size), anchor=anchor)
+        self.boxes.append(tuple(v / SCALE for v in box))
 
     def rect(self, box: tuple[float, float, float, float], colour: str) -> None:
         self.draw.rectangle([v * SCALE for v in box], fill=colour)
@@ -223,10 +277,20 @@ class Canvas:
         return self.image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
 
 
+def clip(canvas: Canvas, text: str, kind: str, size: int, width: float) -> str:
+    """text, or as much of it as fits in width followed by an ellipsis."""
+    if canvas.width(text, kind, size) <= width:
+        return text
+    while text and canvas.width(f"{text}…", kind, size) > width:
+        text = text[:-1]
+    return f"{text}…"
+
+
 def wrap(canvas: Canvas, text: str, kind: str, size: int, width: float) -> list[str]:
-    """text in lines no wider than width (a word wider than that gets a line of its own)."""
+    """text in lines no wider than width (a word wider than that gets a line of its own, cut short with an ellipsis)."""
     lines: list[str] = []
     for word in text.split():
+        word = clip(canvas, word, kind, size, width)
         if lines and canvas.width(f"{lines[-1]} {word}", kind, size) <= width:
             lines[-1] += f" {word}"
         else:
@@ -252,18 +316,43 @@ def _frame(canvas: Canvas, card: dict) -> None:
     canvas.logo(MARGIN, 34, 44)
     canvas.text(MARGIN + 56, 56, "wheel", "mono-bold", 30, NAVY, anchor="lm")
     canvas.text(MARGIN + 56 + canvas.width("wheel", "mono-bold", 30), 56, "gap", "mono-bold", 30, AMBER, anchor="lm")
-    canvas.text(MARGIN, HEIGHT - BAR - 34, card["address"], "mono", 24, COLOURS["muted"], anchor="ls")
+    # A long project page's address (no spaces to wrap at) is drawn smaller to stay inside the margins.
+    size = next((s for s in (24, 22, 20) if canvas.width(card["address"], "mono", s) <= WIDTH - 2 * MARGIN), 18)
+    address = clip(canvas, card["address"], "mono", size, WIDTH - 2 * MARGIN)
+    canvas.text(MARGIN, HEIGHT - BAR - 34, address, "mono", size, COLOURS["muted"], anchor="ls")
     canvas.rect((0, HEIGHT - BAR, WIDTH, HEIGHT), NAVY)
+
+
+HEADLINE_SIZES = (68, 64, 60, 56, 52, 48)
+LINE_SIZES = (32, 30, 28, 26, 24)
+ROOM = HEIGHT - BAR - 96 - 118  # between the wordmark and the address
+
+
+def _text_layout(canvas: Canvas, card: dict) -> tuple[int, list[str], int, list[str], int]:
+    """The headline's size and lines, the lines' size and wrapped lines, and the height of it all: the largest headline
+    in at most 3 lines, with the lines at 32, or the first smaller pair that fits between the wordmark and the address
+    (the lines shrink first; a project's long name or blocker list needs it)."""
+    width = WIDTH - 2 * MARGIN
+    fallback = None
+    for size in HEADLINE_SIZES:
+        heads = wrap(canvas, card["headline"], "bold", size, width)
+        if len(heads) > 3 and size != HEADLINE_SIZES[-1]:
+            continue
+        for sub in LINE_SIZES:
+            subs = [line for text in card["lines"] for line in wrap(canvas, text, "regular", sub, width)]
+            total = 30 + 26 + round(size * 1.16) * len(heads) + (28 + round(sub * 1.44) * len(subs) if subs else 0)
+            fallback = (size, heads, sub, subs, total)
+            if total <= ROOM:
+                return fallback
+    return fallback
 
 
 def _text_card(canvas: Canvas, card: dict) -> None:
     colour = COLOURS[card["colour"]]
-    width = WIDTH - 2 * MARGIN
-    size, lines = fit(canvas, card["headline"], "bold", (68, 64, 60, 56, 52, 48), width, 3)
-    subs = [(32, line) for text in card["lines"] for line in wrap(canvas, text, "regular", 32, width)]
-    eyebrow_h, head_lh, sub_lh = 30 + 26, round(size * 1.16), 46
-    total = eyebrow_h + head_lh * len(lines) + (28 + sub_lh * len(subs) if subs else 0)
-    y = 118 + max(0, (HEIGHT - BAR - 96 - 118 - total) // 2)
+    size, lines, sub_size, sub_lines, total = _text_layout(canvas, card)
+    subs = [(sub_size, line) for line in sub_lines]
+    eyebrow_h, head_lh, sub_lh = 30 + 26, round(size * 1.16), round(sub_size * 1.44)
+    y = 118 + max(0, (ROOM - total) // 2)
     canvas.text(MARGIN, y, card["eyebrow"].upper(), "mono-bold", 30, colour)
     y += eyebrow_h
     emphasis = len(card["emphasis"].split()) if card["headline"].startswith(card["emphasis"]) else 0
@@ -333,11 +422,40 @@ def _chart_card(canvas: Canvas, card: dict) -> None:
         canvas.text(end_x + 38 + canvas.width(name, "bold", 26), label_y, line["end"], "bold", 26, colour, anchor="lm")
 
 
+def _grid_card(canvas: Canvas, card: dict) -> None:
+    """A top-100 readiness grid (build_top100.py): the headline and the date, then ten rows of ten labelled
+    squares, green for a package with a wheel on every native platform for the grid's Python, grey for one the scan
+    couldn't look up,
+    orange otherwise. A long name is clipped
+    with an ellipsis to its column, so every label stays inside the margins."""
+    grid = card["grid"]
+    width = WIDTH - 2 * MARGIN
+    size, lines = fit(canvas, card["headline"], "bold", (40, 36, 32, 28), width, 2)
+    y = 100
+    for line in lines:
+        canvas.text(MARGIN, y, line, "bold", size, COLOURS["text"])
+        y += round(size * 1.16)
+    y += 10
+    canvas.text(MARGIN, y, f"Checked {grid['date']} · top {len(grid['entries'])} by downloads", "regular", 24, COLOURS["muted"])
+    top, bottom = y + 46, HEIGHT - BAR - 60  # below the date, clear of the address
+    pitch_x, pitch_y = width / 10, (bottom - top) / 10
+    square = min(28, pitch_y - 12)
+    for i, entry in enumerate(grid["entries"]):
+        x = MARGIN + (i % 10) * pitch_x
+        cy = top + (i // 10) * pitch_y
+        colour = COLOURS["linux_aarch64"] if entry["ready"] else COLOURS["freethreaded"]
+        if entry.get("unknown"):
+            colour = COLOURS["muted"]
+        canvas.rect((x, cy, x + square, cy + square), colour)
+        label = clip(canvas, entry["name"], "regular", 13, pitch_x - square - 10)
+        canvas.text(x + square + 8, cy + square / 2, label, "regular", 13, COLOURS["text"], anchor="lm")
+
+
 def draw(card: dict, fonts: dict[str, Path]):
     """The card as a 1280x640 Pillow image, and the texts drawn on it."""
     canvas = Canvas(fonts)
     _frame(canvas, card)
-    (_chart_card if card["chart"] else _text_card)(canvas, card)
+    (_grid_card if card.get("grid") else _chart_card if card["chart"] else _text_card)(canvas, card)
     return canvas.finish(), canvas.drawn
 
 
@@ -362,7 +480,7 @@ def main(argv: list[str]) -> int:
             sys.exit("share_cards: --fonts needs a directory")
         fonts_dir = Path(args[at + 1])
         del args[at : at + 2]
-    if len(args) in (7, 8) and args[0] == "draw":
+    if len(args) in (7, 8, 9) and args[0] == "draw":
         out, data = Path(args[1]), [Path(a) for a in args[2:]]
         found = cards(*data)
         try:
@@ -382,14 +500,14 @@ def main(argv: list[str]) -> int:
                 print(f"::warning::share_cards: couldn't draw the {page} card: {error}")
                 failed += 1
         return 1 if failed else 0
-    if len(args) in (8, 9) and args[0] == "install":
+    if len(args) in (8, 9, 10) and args[0] == "install":
         drawn, site, data = Path(args[1]), Path(args[2]), [Path(a) for a in args[3:]]
         for page in install(drawn, site, cards(*data)):
             print(f"share cards: installed {site / page / 'og.png'}")
         return 0
     sys.exit(
-        "usage: share_cards.py draw OUT FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315] [--fonts DIR]\n"
-        "       share_cards.py install OUT SITE FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315]"
+        "usage: share_cards.py draw OUT FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315 [COVERAGE]] [--fonts DIR]\n"
+        "       share_cards.py install OUT SITE FIXES FT_FIXES BUILDS PROOFS TIMELINE [PYTHON315 [COVERAGE]]"
     )
 
 

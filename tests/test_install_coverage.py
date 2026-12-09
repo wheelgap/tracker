@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -380,7 +381,9 @@ class DescribeWholeTreeTests(unittest.TestCase):
                 "targets": self.targets, "packages": [self.package(install)]}
         page = build_pages.page(scan["packages"][0], scan, "3.14")
         sentence = "on Windows ARM64 it builds crypto&lt;x&gt; from source."
-        self.assertIn('<meta name="description" content="pip install mcp on Python 3.14: wheels for the whole tree '
-                      f'on 7 of the 8 platforms checked; {sentence}">', page)
-        self.assertIn('<meta property="og:description" content="pip install mcp on Python 3.14: wheels', page)
+        # Both tags carry the same text, ending with the install sentence.
+        install_sentence = f"pip install mcp on Python 3.14: wheels for the whole tree on 7 of the 8 platforms checked; {sentence}"
+        description = re.search(r'<meta name="description" content="([^"]*)">', page).group(1)
+        self.assertTrue(description.endswith(install_sentence))
+        self.assertIn(f'<meta property="og:description" content="{description}">', page)
         self.assertEqual(page.count(sentence), 3)  # meta, og and the visible summary

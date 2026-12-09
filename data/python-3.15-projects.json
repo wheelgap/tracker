@@ -22,6 +22,7 @@
  "projects": [
   {
    "repo": "firecrawl/firecrawl",
+   "area": "ai",
    "stars": 217501,
    "sha": "60e708c9588cdd027f24cd1b6de29abc0c6c3cb0",
    "install": "pip install firecrawl==4.60.0",
@@ -35,6 +36,7 @@
   },
   {
    "repo": "yt-dlp/yt-dlp",
+   "area": "other",
    "stars": 213379,
    "sha": "2dac3f3f757706cf711f5dd8cef4ef8a8d845575",
    "install": "pip install yt-dlp==2026.12.6",
@@ -48,6 +50,7 @@
   },
   {
    "repo": "tensorflow/tensorflow",
+   "area": "ai",
    "stars": 201427,
    "sha": "d86512d9919f8c5dd797d73b3d3726983a9389cb",
    "install": "pip install tensorflow==2.22.0",
@@ -87,6 +90,7 @@
   },
   {
    "repo": "huggingface/transformers",
+   "area": "ai",
    "stars": 169689,
    "sha": "fbdb715c41eba47b8e507e3688f55a375be27b0e",
    "install": "pip install transformers==5.26.0",
@@ -100,6 +104,7 @@
   },
   {
    "repo": "Graphify-Labs/graphify",
+   "area": "devtools",
    "stars": 157712,
    "sha": "da1245e367935c31d41d6ec99d9d9b6f6f213134",
    "install": "pip install graphifyy==0.9.127",
@@ -139,6 +144,7 @@
   },
   {
    "repo": "github/spec-kit",
+   "area": "devtools",
    "stars": 154114,
    "sha": "be0c8d65066b576ddf734ea7a58db0b45c0e0b0f",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -152,6 +158,7 @@
   },
   {
    "repo": "Comfy-Org/ComfyUI",
+   "area": "ai",
    "stars": 150219,
    "sha": "237920dcce5b5c100e91789f9058c486ceeb60cc",
    "install": "pip install -r requirements.txt",
@@ -165,6 +172,7 @@
   },
   {
    "repo": "harry0703/MoneyPrinterTurbo",
+   "area": "ai",
    "stars": 147925,
    "sha": "0be66770674d811ae742798444a69544a29512fb",
    "install": "pip install mpt==1.3.11",
@@ -225,6 +233,7 @@
   },
   {
    "repo": "ytdl-org/youtube-dl",
+   "area": "other",
    "stars": 141733,
    "sha": "41b8560994f9c9a6d1591cd48e0b5d768634b100",
    "install": "pip install youtube_dl==2021.12.17",
@@ -238,6 +247,7 @@
   },
   {
    "repo": "browser-use/browser-use",
+   "area": "ai",
    "stars": 122886,
    "sha": "30dffbb9285e7bd8d2c81698d8a4712d5953ada5",
    "install": "pip install browser-use==1.0.9",
@@ -251,6 +261,7 @@
   },
   {
    "repo": "Panniantong/Agent-Reach",
+   "area": "ai",
    "stars": 117582,
    "sha": "8d9ecc1f5521fe7d223cde782aaa4005695e2671",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -264,6 +275,7 @@
   },
   {
    "repo": "D4Vinci/Scrapling",
+   "area": "web",
    "stars": 108270,
    "sha": "6c61f60fc4bed0e3c673cc425bb5cd29671f39a1",
    "install": "pip install scrapling==0.5.2",
@@ -277,6 +289,7 @@
   },
   {
    "repo": "ruvnet/RuView",
+   "area": "other",
    "stars": 106289,
    "sha": "ac573401e290f894bae13bf01d4b7cbda71b5995",
    "install": "pip install ruview==2.0.0",
@@ -290,6 +303,7 @@
   },
   {
    "repo": "pytorch/pytorch",
+   "area": "ai",
    "stars": 106016,
    "sha": "4f8e8059e7f12c689ccad49d00b77f9286539c86",
    "install": "pip install torch==2.15.0",
@@ -303,6 +317,7 @@
   },
   {
    "repo": "fastapi/fastapi",
+   "area": "web",
    "stars": 105293,
    "sha": "0124309edd2a59c8413716739e267c4f4e6e2d14",
    "install": "pip install fastapi==0.165.2",
@@ -316,6 +331,7 @@
   },
   {
    "repo": "NationalSecurityAgency/ghidra",
+   "area": "devtools",
    "stars": 102300,
    "sha": "2cd632d165458b778557647ad81bd0b3ac93b68e",
    "install": "pip install pyghidra==3.2.0",
@@ -329,6 +345,7 @@
   },
   {
    "repo": "vllm-project/vllm",
+   "area": "ai",
    "stars": 98321,
    "sha": "b338d2085f78c39e0085b80daf79ba70f7021fc0",
    "install": "pip install vllm==0.34.0",
@@ -499,6 +516,7 @@
   },
   {
    "repo": "nvbn/thefuck",
+   "area": "devtools",
    "stars": 98016,
    "sha": "c7e7e1d884d3bb241ea6448f72a989434c2a35ec",
    "install": "pip install thefuck==3.32",
@@ -512,6 +530,7 @@
   },
   {
    "repo": "3b1b/manim",
+   "area": "other",
    "stars": 97383,
    "sha": "fafa083a4fb274bba9cabde0b6e2f50ba6da0622",
    "install": "pip install -r requirements.txt",
@@ -525,6 +544,7 @@
   },
   {
    "repo": "odysseus-dev/odysseus",
+   "area": "ai",
    "stars": 96168,
    "sha": "e3d13f40dadc60c6f717389b26ab9a6de9914919",
    "install": "pip install -r requirements.txt",
@@ -562,6 +582,7 @@
   },
   {
    "repo": "PaddlePaddle/PaddleOCR",
+   "area": "ai",
    "stars": 93869,
    "sha": "5cf92330404ea5860077b488557bdce2268e980e",
    "install": "pip install paddleocr==3.8.0",
@@ -611,6 +632,7 @@
   },
   {
    "repo": "astral-sh/uv",
+   "area": "devtools",
    "stars": 93088,
    "sha": "03d0f8f8fec327067e9295136b3308018d76faee",
    "install": "pip install uv==0.13.13",
@@ -624,6 +646,7 @@
   },
   {
    "repo": "django/django",
+   "area": "web",
    "stars": 91292,
    "sha": "6627fe5101667a292bc47f62f37edc49eb593207",
    "install": "pip install Django==6.1.4",
@@ -637,6 +660,7 @@
   },
   {
    "repo": "unclecode/crawl4ai",
+   "area": "ai",
    "stars": 88567,
    "sha": "4e4bab5d44a7557eb403f137ec589833368a3e38",
    "install": "pip install Crawl4AI==0.9.6",
@@ -664,6 +688,7 @@
   },
   {
    "repo": "OpenMontageInc/OpenMontage",
+   "area": "ai",
    "stars": 85885,
    "sha": "ba0f204eabf9e9e7ecbc7ad2f14a0c4988e39745",
    "install": "pip install -r requirements.txt",
@@ -677,6 +702,7 @@
   },
   {
    "repo": "Z4nzu/hackingtool",
+   "area": "other",
    "stars": 82387,
    "sha": "c3a858990f1f772e5c59f10c51f1a7aeb888ef23",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -690,6 +716,7 @@
   },
   {
    "repo": "headroomlabs-ai/headroom",
+   "area": "ai",
    "stars": 81619,
    "sha": "d72e56fbbc58373058f89fd8476604e6f1baaefa",
    "install": "pip install headroom-ai==0.45.0",
@@ -703,6 +730,7 @@
   },
   {
    "repo": "unslothai/unsloth",
+   "area": "ai",
    "stars": 81535,
    "sha": "32badb7f5c14399726967eb3f0e235b73ba96b34",
    "install": "pip install unsloth==2026.12.3",
@@ -742,6 +770,7 @@
   },
   {
    "repo": "nomic-ai/gpt4all",
+   "area": "ai",
    "stars": 77333,
    "sha": "b666d16db5aeab8b91aaf7963adcee9c643734d7",
    "install": "pip install gpt4all==2.8.2",
@@ -755,6 +784,7 @@
   },
   {
    "repo": "hiyouga/LlamaFactory",
+   "area": "ai",
    "stars": 76418,
    "sha": "c43870d3a1d9f84ee57b0855ea4b74aaf9ccf8db",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -803,6 +833,7 @@
   },
   {
    "repo": "pallets/flask",
+   "area": "web",
    "stars": 74757,
    "sha": "49943b5a94413a530761350f04e896f76e8d620e",
    "install": "pip install Flask==3.1.3",
@@ -816,6 +847,7 @@
   },
   {
    "repo": "ansible/ansible",
+   "area": "devtools",
    "stars": 71811,
    "sha": "439ded179564fd24b76b811545d57002da06a64e",
    "install": "pip install ansible-core==2.22.1",
@@ -829,6 +861,7 @@
   },
   {
    "repo": "docling-project/docling",
+   "area": "ai",
    "stars": 71528,
    "sha": "a0bd0155522ad8d058d78a642f65b7fb4335a652",
    "install": "pip install docling==2.156.0",
@@ -870,6 +903,7 @@
   },
   {
    "repo": "scikit-learn/scikit-learn",
+   "area": "ai",
    "stars": 68500,
    "sha": "92040160de3c6ce20b53c6456dc5f42a771b5f14",
    "install": "pip install scikit-learn==1.9.1",
@@ -883,6 +917,7 @@
   },
   {
    "repo": "scrapy/scrapy",
+   "area": "web",
    "stars": 65801,
    "sha": "d890731bd74d2da560df5d1e77e7004400fc1e82",
    "install": "pip install Scrapy==2.20.0",
@@ -896,6 +931,7 @@
   },
   {
    "repo": "BerriAI/litellm",
+   "area": "ai",
    "stars": 64605,
    "sha": "061cdc75fa9dfcb52b0aa0cc304297193543886e",
    "install": "pip install litellm==1.112.2",
@@ -909,6 +945,7 @@
   },
   {
    "repo": "keras-team/keras",
+   "area": "ai",
    "stars": 64465,
    "sha": "9cba8626ded4e04398e201e78972abb06056349c",
    "install": "pip install keras==3.16.0",
@@ -936,6 +973,7 @@
   },
   {
    "repo": "ultralytics/ultralytics",
+   "area": "ai",
    "stars": 64035,
    "sha": "6f937351a27034d2aba5dc1f4b7c3c63fcaffaa9",
    "install": "pip install ultralytics==8.4.228",
@@ -949,6 +987,7 @@
   },
   {
    "repo": "pathwaycom/pathway",
+   "area": "data",
    "stars": 61909,
    "sha": "e0d68622c683be228a4204b26a427bb401a4001d",
    "install": "pip install pathway==0.33.1",
@@ -962,6 +1001,7 @@
   },
   {
    "repo": "jamiepine/voicebox",
+   "area": "ai",
    "stars": 61890,
    "sha": "593f3b45c98d9bcb12c290c32672d4d5f3d6cd35",
    "install": "pip install -r requirements.txt",
@@ -975,6 +1015,7 @@
   },
   {
    "repo": "crewAIInc/crewAI",
+   "area": "ai",
    "stars": 61575,
    "sha": "4a8b2e56c9d81348f1cfc2eea899eb3e6c079946",
    "install": "pip install crewai==1.15.50",
@@ -1047,6 +1088,7 @@
   },
   {
    "repo": "MemPalace/mempalace",
+   "area": "ai",
    "stars": 60847,
    "sha": "91093eb5bdea7a2a9a4f25a866850b6b7e5c56f2",
    "install": "pip install mempalace==3.12.0",
@@ -1074,6 +1116,7 @@
   },
   {
    "repo": "ultralytics/yolov5",
+   "area": "ai",
    "stars": 58358,
    "sha": "748c52df5487d634347421de50517bd199d2d3ab",
    "install": "pip install -r requirements.txt",
@@ -1087,6 +1130,7 @@
   },
   {
    "repo": "Textualize/rich",
+   "area": "devtools",
    "stars": 58055,
    "sha": "3a109ccdffe5b2d0e30684a304fbd388e99ce57b",
    "install": "pip install rich==15.0.0",
@@ -1100,6 +1144,7 @@
   },
   {
    "repo": "microsoft/VibeVoice",
+   "area": "ai",
    "stars": 57715,
    "sha": "16fb2cb1217c9934a886e1948ffb06120caa2df5",
    "install": "pip install vibevoice==0.0.1",
@@ -1113,6 +1158,7 @@
   },
   {
    "repo": "soimort/you-get",
+   "area": "other",
    "stars": 56845,
    "sha": "049548f3f3f35e67ba8d3181c71fdc71d11cf260",
    "install": "pip install -r requirements.txt",
@@ -1139,6 +1185,7 @@
   },
   {
    "repo": "psf/requests",
+   "area": "web",
    "stars": 54878,
    "sha": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
    "install": "pip install requests==2.34.2",
@@ -1152,6 +1199,7 @@
   },
   {
    "repo": "run-llama/llama_index",
+   "area": "ai",
    "stars": 53163,
    "sha": "abf5e30743f8c2c46fce69c9a935091e10423fb9",
    "install": "pip install llama-index==0.14.26",
@@ -1165,6 +1213,7 @@
   },
   {
    "repo": "roboflow/supervision",
+   "area": "ai",
    "stars": 51951,
    "sha": "0b069214df2f68e79c0abced209f5650da466e05",
    "install": "pip install supervision==0.33.0",
@@ -1178,6 +1227,7 @@
   },
   {
    "repo": "astral-sh/ruff",
+   "area": "devtools",
    "stars": 51876,
    "sha": "1c3067871d09b97268840b99f1e051011dfe3035",
    "install": "pip install ruff==0.17.6",
@@ -1191,6 +1241,7 @@
   },
   {
    "repo": "pandas-dev/pandas",
+   "area": "data",
    "stars": 50770,
    "sha": "2bc7fa0b6e96cdce46896f36b4a48e55aa403cbd",
    "install": "pip install pandas==3.1.2",
@@ -1204,6 +1255,7 @@
   },
   {
    "repo": "HKUDS/nanobot",
+   "area": "ai",
    "stars": 50585,
    "sha": "0c027ece563d632128b524cecdbda62b8c3783a9",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -1217,6 +1269,7 @@
   },
   {
    "repo": "DeusData/codebase-memory-mcp",
+   "area": "devtools",
    "stars": 49693,
    "sha": "8633025aa97c99c1a8f75c2ec2af59a5ffd54eaa",
    "install": "pip install codebase-memory-mcp==0.12.1",
@@ -1230,6 +1283,7 @@
   },
   {
    "repo": "zhayujie/CowAgent",
+   "area": "ai",
    "stars": 48255,
    "sha": "95d3c6f6c03bdc7935a805854a94f5e4e9535f5b",
    "install": "pip install -r requirements.txt",
@@ -1256,6 +1310,7 @@
   },
   {
    "repo": "apache/airflow",
+   "area": "data",
    "stars": 47853,
    "sha": "b1c928867f0e448b94ac6b445cddcae97c570297",
    "install": "pip install apache-airflow==3.4.0",
@@ -1269,6 +1324,7 @@
   },
   {
    "repo": "9001/copyparty",
+   "area": "web",
    "stars": 47563,
    "sha": "c61965396b3f61c284fc90c49bd22672e2b91a00",
    "install": "pip install copyparty==1.20.29",
@@ -1282,6 +1338,7 @@
   },
   {
    "repo": "ifixai-ai/iFixAi",
+   "area": "ai",
    "stars": 47554,
    "sha": "61e1778d1d153cc224d5cee6aeb9963d1d8e1363",
    "install": "pip install ifixai==4.4.0",
@@ -1295,6 +1352,7 @@
   },
   {
    "repo": "mitmproxy/mitmproxy",
+   "area": "devtools",
    "stars": 47361,
    "sha": "96f268eeb1845a5d269a2081bcfb3bef34b438ac",
    "install": "pip install mitmproxy==12.3.1",
@@ -1308,6 +1366,7 @@
   },
   {
    "repo": "streamlit/streamlit",
+   "area": "data",
    "stars": 46654,
    "sha": "641129d0806dc49b3d16796a3ad618dcf264a8ff",
    "install": "pip install streamlit==1.68.0",
@@ -1321,6 +1380,7 @@
   },
   {
    "repo": "vnpy/vnpy",
+   "area": "data",
    "stars": 46643,
    "sha": "c6e231caf32b7fc97e6459817fff66458cf7e7c4",
    "install": "pip install vnpy==4.5.0",
@@ -1383,6 +1443,7 @@
   },
   {
    "repo": "ccxt/ccxt",
+   "area": "data",
    "stars": 45103,
    "sha": "c8ac0b4547f98559a626166f50b9fe24c0e18ad9",
    "install": "pip install ccxt==4.5.96",
@@ -1431,6 +1492,7 @@
   },
   {
    "repo": "ray-project/ray",
+   "area": "ai",
    "stars": 44466,
    "sha": "85a0b259cea3e7b14a1596f6c0781b0bc28154f1",
    "install": "pip install ray==2.61.0",
@@ -1458,6 +1520,7 @@
   },
   {
    "repo": "gradio-app/gradio",
+   "area": "ai",
    "stars": 44254,
    "sha": "e68854a38114e6cc3b02ac8729258fddc0506681",
    "install": "pip install gradio==6.33.0",
@@ -1471,6 +1534,7 @@
   },
   {
    "repo": "lyogavin/airllm",
+   "area": "ai",
    "stars": 43994,
    "sha": "9ea57b27f3ef874477fae339d1fa218bfe9a6eb9",
    "install": "pip install airllm==4.0.1",
@@ -1484,6 +1548,7 @@
   },
   {
    "repo": "volcengine/OpenViking",
+   "area": "ai",
    "stars": 43267,
    "sha": "1ba89eaff71753cd426191c6e81bc3c2e20fd0b2",
    "install": "pip install openviking==0.5.7",
@@ -1522,6 +1587,7 @@
   },
   {
    "repo": "mingrammer/diagrams",
+   "area": "devtools",
    "stars": 42843,
    "sha": "5a9e8af2d4e48ae2bbd002a4c0ca714d5b9219e1",
    "install": "pip install diagrams==0.25.1",
@@ -1535,6 +1601,7 @@
   },
   {
    "repo": "psf/black",
+   "area": "devtools",
    "stars": 42261,
    "sha": "0981652bfc6a7cba4bd1a07c2e4e0dfe674444e7",
    "install": "pip install black==26.12.0",
@@ -1548,6 +1615,7 @@
   },
   {
    "repo": "soxoj/maigret",
+   "area": "other",
    "stars": 41643,
    "sha": "4ed975e5db7d7f5ef2cad3930280a44df956f48f",
    "install": "pip install maigret==0.6.7",
@@ -1561,6 +1629,7 @@
   },
   {
    "repo": "PostHog/posthog",
+   "area": "data",
    "stars": 41401,
    "sha": "633451e09c1799b23bd9eea3b09019f0190a4a8d",
    "install": "pip install posthog==8.13.0",
@@ -1574,6 +1643,7 @@
   },
   {
    "repo": "datalab-to/marker",
+   "area": "data",
    "stars": 41194,
    "sha": "c4423cee5e8c94f804845dff6669d90dc302de36",
    "install": "pip install marker-pdf==2.2.1",
@@ -1601,6 +1671,7 @@
   },
   {
    "repo": "HKUDS/LightRAG",
+   "area": "ai",
    "stars": 41049,
    "sha": "3ebcec58a28b98c5ece54f281cb701f3651c64bb",
    "install": "pip install lightrag-hku==1.5.8",
@@ -1614,6 +1685,7 @@
   },
   {
    "repo": "VectifyAI/PageIndex",
+   "area": "ai",
    "stars": 40886,
    "sha": "ea518ef329bb827d3dfa14aa2be3617e10164145",
    "install": "pip install pageindex==0.8.5",
@@ -1627,6 +1699,7 @@
   },
   {
    "repo": "pola-rs/polars",
+   "area": "data",
    "stars": 40767,
    "sha": "bb50785ef016b8eddbf5c637c9ee31761558aab8",
    "install": "pip install polars==2.2.0",
@@ -1640,6 +1713,7 @@
   },
   {
    "repo": "searxng/searxng",
+   "area": "web",
    "stars": 40245,
    "sha": "41017942909eb759cf3f0ed820d7b8001582ef0a",
    "install": "pip install -r requirements.txt",
@@ -1653,6 +1727,7 @@
   },
   {
    "repo": "HKUDS/Vibe-Trading",
+   "area": "ai",
    "stars": 39744,
    "sha": "bd7b97d2cfba43e4675c153cef7ecc3479b5a79e",
    "install": "pip install vibe-trading-ai==0.1.20",
@@ -1712,6 +1787,7 @@
   },
   {
    "repo": "AlexsJones/llmfit",
+   "area": "ai",
    "stars": 39639,
    "sha": "4b6109fde51b1132526f88872eb3319f6072d662",
    "install": "pip install llmfit==1.1.22",
@@ -1725,6 +1801,7 @@
   },
   {
    "repo": "lm-sys/FastChat",
+   "area": "ai",
    "stars": 39550,
    "sha": "587d5cfa1609a43d192cedb8441cac3c17db105d",
    "install": "pip install fschat==0.2.36",
@@ -1738,6 +1815,7 @@
   },
   {
    "repo": "google/langextract",
+   "area": "ai",
    "stars": 39495,
    "sha": "e086340b154a7f377946f6ca1679b518a588b15a",
    "install": "pip install langextract==1.7.2",
@@ -1751,6 +1829,7 @@
   },
   {
    "repo": "stanfordnlp/dspy",
+   "area": "ai",
    "stars": 39389,
    "sha": "a2adec574ed812c7b4308ce21383c4f1557f1897",
    "install": "pip install dspy==3.5.0",
@@ -1764,6 +1843,7 @@
   },
   {
    "repo": "CopilotKit/CopilotKit",
+   "area": "ai",
    "stars": 39157,
    "sha": "bd8b22b29fddae1132198838da577115eac9cfbc",
    "install": "pip install copilotkit==0.1.97",
@@ -1802,6 +1882,7 @@
   },
   {
    "repo": "langfuse/langfuse",
+   "area": "ai",
    "stars": 38281,
    "sha": "3f5a1bec99be5aadb5b46d95e91bd380faf77052",
    "install": "pip install langfuse==5.3.0",
@@ -1815,6 +1896,7 @@
   },
   {
    "repo": "Textualize/textual",
+   "area": "devtools",
    "stars": 37879,
    "sha": "5e5b7ef58b8c5572c13a3ff9027d756623661495",
    "install": "pip install textual==8.2.8",
@@ -1828,6 +1910,7 @@
   },
   {
    "repo": "huggingface/pytorch-image-models",
+   "area": "ai",
    "stars": 37324,
    "sha": "1fe0e65de3e52ecf83cd4bcc997d2c3abd9232cc",
    "install": "pip install timm==1.0.31",
@@ -1841,6 +1924,7 @@
   },
   {
    "repo": "agentscope-ai/agentscope",
+   "area": "ai",
    "stars": 37247,
    "sha": "f5a5fb096b4122a00ab524ca80c0efe127d8f5c6",
    "install": "pip install agentscope==2.0.12",
@@ -1854,6 +1938,7 @@
   },
   {
    "repo": "satwikkansal/wtfpython",
+   "area": "devtools",
    "stars": 37163,
    "sha": "9323b863218670404405e0a0b9f54d2841a7452e",
    "install": "pip install wtfpython==0.2.1",
@@ -1867,6 +1952,7 @@
   },
   {
    "repo": "microsoft/graphrag",
+   "area": "ai",
    "stars": 36881,
    "sha": "ad2c4f33cbb2c4b981bab7c0be23613c339b7d13",
    "install": "pip install graphrag==3.3.0",
@@ -1928,6 +2014,7 @@
   },
   {
    "repo": "jax-ml/jax",
+   "area": "ai",
    "stars": 36729,
    "sha": "02af431acab82c64f9834c39b7b3d74bd5e04dbc",
    "install": "pip install jax==0.12.1",
@@ -1941,6 +2028,7 @@
   },
   {
    "repo": "MetaCubeX/mihomo",
+   "area": "data",
    "stars": 36388,
    "sha": "008b91bfe8c0e2daca0ab69061efd9ea1ad71bd2",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -1954,6 +2042,7 @@
   },
   {
    "repo": "NandhaKishorM/laya",
+   "area": "ai",
    "stars": 36212,
    "sha": "a105ae3e720666d8b75907ce2e77576344829718",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -1967,6 +2056,7 @@
   },
   {
    "repo": "google-research/timesfm",
+   "area": "ai",
    "stars": 36044,
    "sha": "918df02c9d366b2145bc5876135fa2131d3ed2a6",
    "install": "pip install -r requirements.txt",
@@ -2004,6 +2094,7 @@
   },
   {
    "repo": "elementalsouls/Claude-BugHunter",
+   "area": "other",
    "stars": 35790,
    "sha": "3174adf992df1b790f3551b8a530888e38609a7b",
    "install": "pip install claude-bughunter==2.1.0",
@@ -2017,6 +2108,7 @@
   },
   {
    "repo": "CloakHQ/CloakBrowser",
+   "area": "other",
    "stars": 35525,
    "sha": "2dc8fbfd07b1302686dd664a7192cfcc511c9a65",
    "install": "pip install cloakbrowser==0.8.0",
@@ -2030,6 +2122,7 @@
   },
   {
    "repo": "ocrmypdf/OCRmyPDF",
+   "area": "data",
    "stars": 35474,
    "sha": "208b91959a73bb11ffd5d3203df507bb8487787a",
    "install": "pip install ocrmypdf==17.15.1",
@@ -2043,6 +2136,7 @@
   },
   {
    "repo": "huggingface/diffusers",
+   "area": "ai",
    "stars": 35045,
    "sha": "f982295e2833b737f19b48de06cf1311aafb7462",
    "install": "pip install diffusers==0.43.0",
@@ -2056,6 +2150,7 @@
   },
   {
    "repo": "python-poetry/poetry",
+   "area": "devtools",
    "stars": 34311,
    "sha": "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
    "install": "pip install poetry==2.5.2",
@@ -2069,6 +2164,7 @@
   },
   {
    "repo": "explosion/spaCy",
+   "area": "ai",
    "stars": 34124,
    "sha": "a83cdd39f99fc405838029e3311890c24c5cd095",
    "install": "pip install spacy==3.8.18",
@@ -2082,6 +2178,7 @@
   },
   {
    "repo": "nicolargo/glances",
+   "area": "devtools",
    "stars": 34063,
    "sha": "53cd6d62466f99d9c178d2cab886ae51da0dd627",
    "install": "pip install Glances==5.0.0",
@@ -2107,6 +2204,7 @@
   },
   {
    "repo": "numpy/numpy",
+   "area": "data",
    "stars": 33654,
    "sha": "c7ec8415ddf60962cea8a183baaaa25fca4aea35",
    "install": "pip install numpy==2.5.5",
@@ -2120,6 +2218,7 @@
   },
   {
    "repo": "Pythagora-io/gpt-pilot",
+   "area": "ai",
    "stars": 33628,
    "sha": "9b763fdaf0020c7d8abacc7b58b2b09e57494623",
    "install": "pip install -r requirements.txt",
@@ -2212,6 +2311,7 @@
   },
   {
    "repo": "getzep/graphiti",
+   "area": "ai",
    "stars": 33344,
    "sha": "736cc2a1bf96a375242c94d2642b5ecb1b1fe1e2",
    "install": "pip install graphiti-core==0.32.1",
@@ -2225,6 +2325,7 @@
   },
   {
    "repo": "tirth8205/code-review-graph",
+   "area": "devtools",
    "stars": 33058,
    "sha": "bbdda4b9e4b4818a9f04d7ef96ac0e50da13f208",
    "install": "pip install code-review-graph==2.4.0",
@@ -2250,6 +2351,7 @@
   },
   {
    "repo": "feder-cr/Jobs_Applier_AI_Agent",
+   "area": "ai",
    "stars": 32756,
    "sha": "2e7599c35bde81936ceb70ee4c2a1a18675d2006",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -2263,6 +2365,7 @@
   },
   {
    "repo": "openai/openai-python",
+   "area": "ai",
    "stars": 32318,
    "sha": "1dc6f02f737e442ba0351fe71f1bb3a5c5c1b82a",
    "install": "pip install openai==3.65.0",
@@ -2276,6 +2379,7 @@
   },
   {
    "repo": "browser-use/video-use",
+   "area": "ai",
    "stars": 31977,
    "sha": "43cfc566833548093455c9d4a46bd69913b7e552",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -2289,6 +2393,7 @@
   },
   {
    "repo": "Lightning-AI/pytorch-lightning",
+   "area": "ai",
    "stars": 31493,
    "sha": "45d4dcc62346c83f8184cfc11e5c83001447fc99",
    "install": "pip install pytorch-lightning==2.6.6",
@@ -2302,6 +2407,7 @@
   },
   {
    "repo": "tqdm/tqdm",
+   "area": "devtools",
    "stars": 31404,
    "sha": "9cf5a12b1f955468a17f0ba3c59092b23e4258ac",
    "install": "pip install tqdm==4.70.1",
@@ -2315,6 +2421,7 @@
   },
   {
    "repo": "openai/openai-agents-python",
+   "area": "ai",
    "stars": 31073,
    "sha": "a63c6112882b1c6d9bee9a74b057208d6dd10d92",
    "install": "pip install openai-agents==0.26.2",
@@ -2328,6 +2435,7 @@
   },
   {
    "repo": "facefusion/facefusion",
+   "area": "ai",
    "stars": 30971,
    "sha": "decc6c9d8f8e014878624452c6e8fe208726b4ec",
    "install": "pip install -r requirements.txt",
@@ -2387,6 +2495,7 @@
   },
   {
    "repo": "huggingface/smolagents",
+   "area": "ai",
    "stars": 30690,
    "sha": "d70f95ee6f03f670b05db903504b5d4c31d388c2",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -2400,6 +2509,7 @@
   },
   {
    "repo": "Genesis-Embodied-AI/genesis-world",
+   "area": "ai",
    "stars": 30366,
    "sha": "4099d24b3ca63d36dbec6f2ec5ae39f98b368132",
    "install": "pip install . (pyproject.toml dependencies)",
@@ -2461,6 +2571,7 @@
   },
   {
    "repo": "encode/django-rest-framework",
+   "area": "web",
    "stars": 30339,
    "sha": "6db939ac420fa35ef67c8ce321687351b9d994d6",
    "install": "pip install djangorestframework==3.18.3",
@@ -2474,6 +2585,7 @@
   },
   {
    "repo": "tatsu-lab/stanford_alpaca",
+   "area": "ai",
    "stars": 30212,
    "sha": "761dc5bfbdeeffa89b8bff5d038781a4055f796a",
    "install": "pip install -r requirements.txt",
@@ -2487,6 +2599,7 @@
   },
   {
    "repo": "JaidedAI/EasyOCR",
+   "area": "ai",
    "stars": 30199,
    "sha": "2f77e2e8125d666af859a57d49014731ecbf40c6",
    "install": "pip install easyocr==1.7.2",
@@ -2528,6 +2641,7 @@
   },
   {
    "repo": "pydantic/pydantic",
+   "area": "devtools",
    "stars": 29876,
    "sha": "10737eebc71a7d079cbd8f8522315c912e89a029",
    "install": "pip install pydantic==2.14.4",
@@ -2541,6 +2655,7 @@
   },
   {
    "repo": "python-telegram-bot/python-telegram-bot",
+   "area": "other",
    "stars": 29630,
    "sha": "b7d2f8061fc2cb1d726dc767b3512b592eb4ef0d",
    "install": "pip install python-telegram-bot==22.8",

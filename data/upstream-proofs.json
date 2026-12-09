@@ -428,6 +428,37 @@
    "workflow_note": null
   },
   {
+   "key": "freethreaded:aiortc/pylsqpack#81",
+   "target": "freethreaded",
+   "repo": "aiortc/pylsqpack",
+   "pr": 81,
+   "sha": "86d22c60d5ff3beb01ed1e98f0492a772e7c8653",
+   "dir": ".",
+   "run_id": 47950055777,
+   "run_url": "https://github.com/wheelgap/tracker/actions/runs/47950055777",
+   "date": "2026-12-08T00:02:32Z",
+   "outcome": "built",
+   "cp314t_wheels": 2,
+   "import_check": "ok",
+   "gil_enabled_after_import": false,
+   "gil_module": null,
+   "extensions_total": 1,
+   "extensions_checked": 1,
+   "tests_ran": true,
+   "tests_passed": true,
+   "seconds": 85,
+   "cibuildwheel": "4.3.5",
+   "tests_summary": null,
+   "note": null,
+   "harness": 2,
+   "workflow_job": "build.yml:package-wheel",
+   "workflow_env_applied": [
+    "CIBW_TEST_COMMAND"
+   ],
+   "skipped_env": [],
+   "workflow_note": null
+  },
+  {
    "key": "freethreaded:fastuuid/fastuuid#70",
    "target": "freethreaded",
    "repo": "fastuuid/fastuuid",
@@ -522,6 +553,33 @@
    "workflow_env_applied": [],
    "skipped_env": [],
    "workflow_note": "several jobs run cibuildwheel (wheels.yml:build_wheels, wheels.yml:build_wheels_prerelease), so none of their settings were applied"
+  },
+  {
+   "key": "jpype-project/jpype#1633",
+   "target": "win_arm64",
+   "repo": "jpype-project/jpype",
+   "pr": 1633,
+   "sha": "97f582b4d5c4fbefd27500fe12cd37e31a19d3cf",
+   "dir": ".",
+   "run_id": 47949976343,
+   "run_url": "https://github.com/wheelgap/tracker/actions/runs/47949976343",
+   "date": "2026-12-08T00:02:00Z",
+   "outcome": "built",
+   "arm64_wheels": 2,
+   "tests_ran": true,
+   "tests_passed": true,
+   "seconds": 262,
+   "cibuildwheel": "4.3.5",
+   "tests_summary": "===== 1961 passed, 190 skipped, 2 warnings, 81 subtests passed in 26.19s ======",
+   "note": null,
+   "harness": 2,
+   "workflow_job": "release.yml:wheels",
+   "workflow_env_applied": [],
+   "skipped_env": [
+    "CIBW_ENABLE",
+    "CIBW_VERSION"
+   ],
+   "workflow_note": null
   },
   {
    "key": "meirkriheli/python-bidi#50",

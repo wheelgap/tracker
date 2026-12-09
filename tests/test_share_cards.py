@@ -506,6 +506,140 @@ class DrawingTests(unittest.TestCase):
         image, _ = share_cards.draw(card, FONTS)
         self.assertEqual(image.size, (1280, 640))
 
+    def test_a_package_card_draws_and_installs_beside_its_page(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = share_cards.cards(*DATA, None, ROOT / "data" / "coverage.json")
+        card = found["p/numpy"]
+        image, drawn = share_cards.draw(card, FONTS)
+        self.assertEqual((image.size, image.mode), ((1280, 640), "RGB"))
+        text = " ".join(" ".join(drawn).split())
+        self.assertIn("numpy has Python 3.15 wheels on all 8 platforms", text)
+        self.assertIn("PYTHON 3.15", drawn)
+        self.assert_fits(card)  # the headline, the version line and the address stay inside the card
+        with tempfile.TemporaryDirectory() as temp:
+            out, site = Path(temp) / "cards", Path(temp) / "_site"
+            share_cards.write(out, card, FONTS)
+            with contextlib.redirect_stdout(io.StringIO()):
+                done = share_cards.install(out, site, {"p/numpy": card})
+            self.assertEqual(done, ["p/numpy"])
+            self.assertEqual(share_cards.png_size((site / "p" / "numpy" / "og.png").read_bytes()), (1280, 640))
+
+    def laid_out(self, card):
+        """The texts drawn for a card and where: the wordmark's two, the address, then the rest."""
+        canvas = share_cards.Canvas(FONTS)
+        share_cards._frame(canvas, card)
+        share_cards._text_card(canvas, card)
+        return canvas.drawn, canvas.boxes
+
+    def assert_fits(self, card):
+        drawn, boxes = self.laid_out(card)
+        address, content = boxes[2], boxes[3:]
+        width, height, margin = share_cards.WIDTH, share_cards.HEIGHT, share_cards.MARGIN
+        for text, (left, top, right, bottom) in zip(drawn, boxes):
+            self.assertGreaterEqual(left, margin - 4, text)  # a "j" hangs a little to the left
+            self.assertLessEqual(right, width - margin + 1, text)  # inside the margins
+            self.assertLessEqual(bottom, height - share_cards.BAR, text)
+        wordmark = max(box[3] for box in boxes[:2])
+        for text, box in zip(drawn[3:], content):
+            self.assertGreater(box[1], wordmark, text)  # below the wordmark
+            self.assertLess(box[3], address[1], text)  # and above the address
+        return drawn
+
+    def test_the_card_text_widths_are_the_fonts(self):
+        from scripts import card_text
+
+        canvas = share_cards.Canvas(FONTS)
+        for kind in ("regular", "bold"):
+            for char in card_text.CHARS:
+                with self.subTest(kind=kind, char=char):
+                    self.assertAlmostEqual(card_text.width(char, kind, 1000), canvas.width(char, kind, 1000), delta=1)
+            # A line is the sum of its letters, less any kerning (Pillow's raqm layout applies it, its basic one
+            # doesn't) and give or take the font's hinting at the drawn size. So a line card_text says fits always
+            # does: never more than its sum and the slack.
+            for line in ("Blocked by nvidia-cutlass-dsl-libs-cu12, AVAWAY To and 14 more", "Every dependency has a wheel"):
+                for size in (24, 32, 48, 68):
+                    with self.subTest(kind=kind, size=size, line=line):
+                        self.assertLessEqual(canvas.width(line, kind, size), card_text.width(line, kind, size) / card_text.SLACK)
+
+    def test_most_wanted_card_is_drawn_installed_and_published_from_the_same_data(self):
+        from scripts import build_python315_page
+
+        path = ROOT / "data" / "python-3.15-projects.json"
+        page = "python-3.15/most-wanted"
+        card = share_cards.cards(*DATA, path)[page]
+        headline = "onnxruntime is blocking 6 popular projects on Python 3.15"
+        self.assertIn(headline, " ".join(" ".join(self.assert_fits(card)).split()))
+        with tempfile.TemporaryDirectory() as temp:
+            drawn, site = Path(temp) / "drawn", Path(temp) / "site"
+            png = share_cards.write(drawn, card, FONTS)
+            self.assertEqual(share_cards.install(drawn, site, {page: card}), [page])
+            build_python315_page.build(path, site)
+            self.assertEqual(share_cards.png_size(png.read_bytes()), (1280, 640))
+            html = (site / page / "index.html").read_text(encoding="utf-8")
+            self.assertIn(headline, html)
+            self.assertIn(card["image"], html)
+
+    def test_every_python_315_project_card_fits(self):
+        python315 = ROOT / "data" / "python-3.15-projects.json"
+        coverage = ROOT / "data" / "coverage.json"  # as the workflow draws them: blockers by download rank
+        found = {k: v for k, v in share_cards.cards(*DATA, python315, coverage).items() if k.startswith("python-3.15/p/")}
+        self.assertEqual(len(found), 114)  # all but build_python315_page.NO_CARD's
+        canvas = share_cards.Canvas(FONTS)
+        for page, card in found.items():
+            with self.subTest(page=page):
+                self.assertLessEqual(len(card["lines"]), 2)
+                for line in card["lines"]:  # each on one line, at the largest size
+                    self.assertEqual(share_cards.wrap(canvas, line, "regular", 32, 1120), [line])
+                if card["colour"] == "linux_aarch64" and not card["headline"].endswith(" 3.15"):
+                    # A ready card names its platforms in the headline only if that keeps it to two lines.
+                    self.assertEqual(len(share_cards.wrap(canvas, card["headline"], "bold", 68, 1120)), 2)
+                drawn = self.assert_fits(card)
+                text = " ".join(" ".join(drawn).split())
+                self.assertIn(card["address"], drawn)
+                self.assertIn(card["headline"], text)
+                for line in card["lines"]:
+                    self.assertIn(line, text)
+
+    def test_every_most_wanted_package_card_fits(self):
+        from scripts import build_python315_page
+
+        python315 = ROOT / "data" / "python-3.15-projects.json"
+        coverage = ROOT / "data" / "coverage.json"  # as the workflow draws them: blockers by download rank
+        found = {k: v for k, v in share_cards.cards(*DATA, python315, coverage).items()
+                 if k.startswith("python-3.15/most-wanted/")}
+        self.assertEqual(len(found), 22)  # one per ranked package
+        canvas = share_cards.Canvas(FONTS)
+        for page, card in found.items():
+            with self.subTest(page=page):
+                self.assertEqual(len(card["lines"]), 2)
+                for line in card["lines"]:  # each on one line, at the largest size
+                    self.assertEqual(share_cards.wrap(canvas, line, "regular", 32, 1120), [line])
+                drawn = self.assert_fits(card)
+                text = " ".join(" ".join(drawn).split())
+                self.assertIn(card["address"], drawn)
+                self.assertIn(card["headline"], text)
+                for line in card["lines"]:
+                    self.assertIn(line, text)
+
+    def test_the_longest_name_and_a_long_blocker_list_fit(self):
+        from scripts import build_python315_page
+
+        data = build_python315_page.load(ROOT / "data" / "python-3.15-projects.json")
+        canvas = share_cards.Canvas(FONTS)
+        widest = max(data["projects"], key=lambda p: canvas.width(p["name"], "bold", 68))["name"]
+        longest = max(data["projects"], key=lambda p: len(p["repo"]))["repo"]
+        self.assertEqual(longest, "python-telegram-bot/python-telegram-bot")
+        # The widest name with the longest address and vLLM's 17 blockers, the most in the data.
+        vllm = next(p for p in data["projects"] if p["repo"] == "vllm-project/vllm")
+        self.assertEqual(len(vllm["blockers"]), max(len(p["blockers"]) for p in data["projects"]))
+        card = build_python315_page.project_card(data, dict(vllm, name=widest, repo=longest))
+        self.assertEqual(card["headline"], f"{widest} can't install from wheels on Python 3.15")
+        self.assertNotIn("…", " ".join(self.assert_fits(card)))  # it fits without cutting anything
+        # Longer than any GitHub name (39 for an owner, 100 for a repo) and the check()'s 100 for a name: clipped.
+        project = dict(vllm, name="N" * 100, repo=f"{'o' * 39}/{'r' * 100}")
+        drawn = self.assert_fits(build_python315_page.project_card(data, project))
+        self.assertTrue(any(text.endswith("…") for text in drawn))
+
 
 if __name__ == "__main__":
     unittest.main()

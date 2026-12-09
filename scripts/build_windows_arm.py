@@ -458,10 +458,11 @@ CHECK = build_platform_pages.check_box(ROOT, "t=win-arm64", "Windows on ARM", "u
 
 def page(
     data: dict, lab: dict[str, dict[str, dict]], page_names: set[str], proofs: list[dict] | None = None,
-    free_threaded: bool = False, preview: dict | None = None,
+    free_threaded: bool = False, preview: dict | None = None, top100: bool = False,
 ) -> str:
     """free_threaded: link the free-threaded page (build_free_threaded.py), which the publish step builds first.
-    preview: the page's link preview card (card()), when share_cards.py put its image in the site."""
+    preview: the page's link preview card (card()), when share_cards.py put its image in the site. top100: link the
+    Windows on ARM top-100 grid (build_top100.py), which the publish step also builds first."""
     e = html.escape
     proofs = proofs or []
     records = [build_upstream_fixes.add_lab(dict(r), lab) for r in data["packages"]]
@@ -484,8 +485,15 @@ def page(
     fetched = str(data.get("fetched") or data["generated"])[:10]
     meta = (f'<p class="meta">From the maintainers\' repos as of {e(fetched)} and the build lab\'s results as of '
             f"{e(str(lab_updated(lab)) or '–')}.</p>")  # fmt: skip
+    grid = (
+        '<p><a href="top-100/">The top 100 PyPI packages on Windows on ARM with Python 3.15, as one grid</a>: which '
+        "ship a wheel for it, and how each of the rest installs.</p>"
+        if top100
+        else ""
+    )
     content = (
         CHECK
+        + grid
         + '<section aria-labelledby="headline"><h2 id="headline">Where they stand</h2>'
         + _stats(counts)
         + '<p class="note">Out of the top '
@@ -595,7 +603,8 @@ def build(
     # The page's own link preview, if share_cards.py put its image in the site (it checks the image was drawn from
     # this card); otherwise the site's og.png.
     preview = card(data, lab, proofs) if (out / "og.png").is_file() else None
-    path.write_text(page(data, lab, page_names, proofs, free_threaded, preview), encoding="utf-8")
+    top100 = (out / "top-100" / "index.html").is_file()  # build_top100.py, run first
+    path.write_text(page(data, lab, page_names, proofs, free_threaded, preview, top100), encoding="utf-8")
     build_campaigns.add_to_sitemap(site, [URL])
     return path
 

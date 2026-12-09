@@ -68,8 +68,8 @@ test("a result with no package checked shows the verdict and the setup, but no b
 // `configs` is the repo's list of installer settings files (null for a truncated tree), `near` what the driver's
 // configs_for() names for the file, and `files` what GitHub answers for them (a missing one fails to fetch).
 function workerCheck({
-  needs, fetch, releases = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
-  configs = [], near = [], files = {}, result = { rows: [] },
+  needs, fetch, releases = new Map(), sourceRepos = new Map(), lockfile = "requirements.txt", fetched = [lockfile], gone = [],
+  configs = [], near = [], files = {}, result = { rows: [] }, local = null,
 }) {
   const source = read("worker.mjs");
   const fn = (name) => {
@@ -93,7 +93,9 @@ function workerCheck({
     check: (...args) => { checked.push(args); return JSON.stringify(result); },
     fixes: (...args) => { fixed.push(args); return "{}"; },
   };
-  const repo = { root: "/repos/1", ref: "HEAD", fetched: new Set(fetched), configs };
+  // `local`: dropped files (#332), name -> text, read from the page's copy instead of GitHub.
+  const repo = { root: "/repos/1", ref: "HEAD", fetched: new Set(fetched), configs,
+    local: local && new Map(Object.entries(local).map(([name, text]) => [name, new TextEncoder().encode(text)])) };
   const env = {
     fetch, releases, MAX_LOOKUPS: 300, MAX_FIX_LOOKUPS: 80, CONFIG_NAMES: ["uv.toml", "pyproject.toml", "pdm.toml"],
     rawUrl: (r, ref, path) => `raw:${ref}:${path}`,
@@ -105,30 +107,34 @@ function workerCheck({
     },
     write: (py, root, path, bytes) => written.push([root, path, bytes]),
     trimProject: checkLogic.trimProject, trimReleases: checkLogic.trimReleases,
+    githubRepo: checkLogic.githubRepo, canonicalName: checkLogic.canonicalName, sourceRepos,
     ready: Promise.resolve({ py: { FS: { unlink, readFile: (path) => bytes(path.replace("/repos/1/", "")) } }, driver }),
     loaded: new Map([[repo.root, repo]]),
     post: () => {},
   };
   const made = new Function("env", `
-    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write } = env;
+    const { fetch, releases, MAX_LOOKUPS, MAX_FIX_LOOKUPS, CONFIG_NAMES, ready, loaded, post, trimProject, trimReleases, rawUrl, getText, write, githubRepo, canonicalName, sourceRepos } = env;
     let latestCheck = 7;
     class Failure extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
     ${fn("pool")}
+    ${fn("readFile")}
     ${fn("configsJson")}
     ${fn("fetchConfigs")}
     ${fn("workflowConfig")}
     ${fn("lookups")}
     ${fn("dropOtherProjects")}
+    ${fn("noteRepo")}
     ${fn("check")}
     ${fn("fixes")}
+    ${fn("reposFor")}
     return {
       check: (lockfile) => check(7, "/repos/1", lockfile, { pythons: ["3.14"] }),
-      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; },
+      fixes: (rows) => fixes(7, rows), supersede: () => { latestCheck = 8; }, reposFor,
     };
   `)(env);
   return {
-    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede,
-    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written,
+    check: (path = lockfile) => made.check(path), fixes: made.fixes, supersede: made.supersede, reposFor: made.reposFor,
+    checked, fixed, releases, removed, repo, asked, nearAsked, requested, written, sourceRepos,
   };
 }
 
@@ -372,6 +378,25 @@ test("fixes trims newly fetched releases and reuses the trimmed releases from ch
   assert.equal(fetched.length, 2); // both compact lists survive for the next check's fixes
 });
 
+test("the worker keeps each looked-up package's GitHub repository from the same PyPI answers, for ask upstream", async () => {
+  const docs = {
+    "https://pypi.org/pypi/Cached_Lib/json": { info: { project_urls: { Source: "https://github.com/org/cached" } }, urls: [], releases: {} },
+    "https://pypi.org/pypi/fresh/json": { info: { project_urls: { Homepage: "https://example.org" }, home_page: "https://github.com/org/fresh" }, releases: {} },
+    "https://pypi.org/pypi/elsewhere/json": { info: { project_urls: { Source: "https://gitlab.com/org/elsewhere" } }, releases: {} },
+  };
+  const worker = workerCheck({
+    needs: { lookups: [{ name: "Cached_Lib", version: null }], total: 1 },
+    fetch: async (url) => ({ ok: true, status: 200, json: async () => structuredClone(docs[url]) }),
+  });
+  await worker.check();
+  const row = (name, gaps = ["3.15 linux-x86_64"], lookup = true) => ({ name, version: "1.0", lookup, gaps, keep: [] });
+  const rows = [row("Cached_Lib"), row("fresh"), row("elsewhere"), row("no-gap", []), row("corp-lib", ["3.15 linux-x86_64"], false)];
+  await worker.fixes(rows);
+  assert.deepEqual(Object.fromEntries(worker.sourceRepos), { "cached-lib": "org/cached", fresh: "org/fresh", elsewhere: null });
+  // Only the gap rows looked up on PyPI, and only those with a repository.
+  assert.deepEqual(worker.reposFor(rows), { "cached-lib": "org/cached", fresh: "org/fresh" });
+});
+
 test("the worker looks up what the driver names on pypi.org and hands the answers to the driver's check", async () => {
   const urls = [];
   const fetch = async (url) => {
@@ -577,6 +602,101 @@ test("a requirements include ending in .py stays available through the check", a
   assert.equal(worker.checked.length, 1);
 });
 
+test("a dropped file and its pyproject.toml are read from the page's copy: GitHub is never asked, PyPI only for lookups", async () => {
+  const urls = [];
+  const fetch = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ info: {}, urls: [] }) };
+  };
+  const worker = workerCheck({
+    needs: { lookups: [{ name: "numpy", version: "2.3.4" }], total: 1 }, fetch, lockfile: "requirements.txt", fetched: [],
+    configs: ["pyproject.toml"], near: ["pyproject.toml"],
+    local: { "requirements.txt": "numpy==2.3.4\n", "pyproject.toml": "[project]\nname = \"acme\"\n" },
+  });
+  await worker.check();
+  assert.deepEqual(worker.requested, [], "nothing is fetched from GitHub");
+  assert.deepEqual(urls, ["https://pypi.org/pypi/numpy/2.3.4/json"]);
+  const text = (bytes) => new TextDecoder().decode(bytes);
+  assert.deepEqual(worker.written.map(([root, path, bytes]) => [root, path, text(bytes)]), [
+    ["/repos/1", "requirements.txt", "numpy==2.3.4\n"],
+    ["/repos/1", "pyproject.toml", "[project]\nname = \"acme\"\n"],
+  ]);
+  assert.equal(worker.checked.length, 1);
+});
+
+test("a dropped file's include, which wasn't dropped, fails by its name instead of being fetched", async () => {
+  const worker = workerCheck({
+    needs: { error: "base.txt is not on disk", kind: "include", path: "base.txt" },
+    fetch: async () => assert.fail("no lookup was asked for"), fetched: [], local: { "requirements.txt": "-r base.txt\n" },
+  });
+  await assert.rejects(worker.check(), (e) => e.kind === "file"
+    && e.message === "base.txt is needed too, and this page reads only the file dropped (and a pyproject.toml beside it). Run uvx wheelgap in your checkout instead.");
+  assert.deepEqual(worker.requested, []);
+  assert.equal(worker.checked.length, 0);
+});
+
+test("dropped files are planned and detected as a repo with only those files, and replace the loaded repo", async () => {
+  const source = read("worker.mjs");
+  const fn = (name) => source.match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, "ms"))[0];
+  const calls = [];
+  const written = new Map();
+  const driver = {
+    plan: (names) => { calls.push(["plan", JSON.parse(names)]); return JSON.stringify({ lockfiles: [{ path: "uv.lock", offline: true }], workflows: [], dockerfiles: [], configs: ["pyproject.toml"] }); },
+    detect: (root) => { calls.push(["detect", root, [...written.keys()]]); return JSON.stringify({ pythons: ["3.15"], platforms: ["linux-x86_64"], found: [], unreadable: [] }); },
+  };
+  const py = {
+    FS: { mkdirTree: (path) => calls.push(["mkdir", path]), writeFile: (path, bytes) => written.set(path, bytes) },
+    pyimport: () => ({ rmtree: { callKwargs: (root) => calls.push(["forget", root]) } }),
+  };
+  const loaded = new Map([["/repos/3", { root: "/repos/3" }]]);
+  const env = { ready: Promise.resolve({ py, driver }), loaded };
+  const made = new Function("env", `
+    const { ready, loaded } = env;
+    let latestLoad = 7;
+    class Failure extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
+    ${fn("forget")}
+    ${fn("loadLocal")}
+    return { loadLocal, supersede: () => { latestLoad = 8; } };
+  `)(env);
+  const lock = new TextEncoder().encode("version = 1\n");
+  const result = await made.loadLocal([{ name: "uv.lock", bytes: lock }, { name: "pyproject.toml", bytes: new Uint8Array() }], 7);
+  assert.deepEqual(calls, [
+    ["plan", ["uv.lock", "pyproject.toml"]],
+    ["mkdir", "/repos/7/.git"],
+    ["detect", "/repos/7", []], // no file of the project is on disk yet: nothing in it is read for targets
+    ["forget", "/repos/3"],
+  ]);
+  assert.deepEqual({ ...result, plan: undefined, detected: undefined }, {
+    plan: undefined, detected: undefined, truncated: false, ref: null, root: "/repos/7", fileInTree: true, projectName: null,
+  });
+  const repo = loaded.get("/repos/7");
+  assert.deepEqual([...loaded.keys()], ["/repos/7"]);
+  assert.deepEqual(repo.configs, ["pyproject.toml"]);
+  assert.equal(repo.local.get("uv.lock"), lock);
+  assert.deepEqual([...repo.fetched], [], "each file is written when a check reads it, as a repo's is fetched then");
+  // A newer drop or repo while this one was loading: this one is dropped.
+  made.supersede();
+  await assert.rejects(made.loadLocal([{ name: "uv.lock", bytes: lock }], 9), (e) => e.kind === "stale");
+  assert.deepEqual([...loaded.keys()], ["/repos/7"]);
+});
+
+test("the drop zone sits under the repo box and its examples, says the file isn't uploaded, and feeds the same check", () => {
+  const html = read("index.html");
+  const drop = html.match(/id="preset-arm"[^\n]*\n\s*<div class="drop" id="drop">([\s\S]*?)<\/div>\s*<p class="meta" id="status"/);
+  assert.ok(drop, "under the repo box's examples and preset, above the status line that reports its check");
+  assert.match(drop[1], /<input type="file" id="drop-file" class="visually-hidden" multiple accept="\.lock,\.toml,\.txt"><label for="drop-file" class="action">choose a file<\/label>/);
+  assert.match(drop[1], /never uploaded/);
+  // Honest about what does leave: names go to PyPI (a requirements file's internal names too) unless it names an index.
+  assert.match(drop[1], /only package names \(and pinned versions\) leave it: to look them up on PyPI, unless the file names another index/);
+  for (const name of ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "requirements.txt", "pyproject.toml"]) assert.ok(drop[1].includes(`<code>${name}</code>`), name);
+  const source = read("check.mjs");
+  assert.match(source, /startWorker\(\)\.postMessage\(\{ id: \+\+seq, type: "load-local", files \}/);
+  assert.match(source, /const picked = droppedFiles\(/);
+  // No upload anywhere: the page's CSP still lets it reach only the hosts a repo check uses.
+  assert.match(html, /connect-src 'self' https:\/\/cdn\.jsdelivr\.net\/pyodide\/v[\d.]+\/full\/ https:\/\/pypi\.org https:\/\/files\.pythonhosted\.org https:\/\/api\.github\.com https:\/\/raw\.githubusercontent\.com https:\/\/wheelgap\.github\.io\/wheels\/data\/gap-wheels\.json;/);
+  assert.match(read("worker.mjs"), /\} else if \(type === "load-local"\) \{\n\s+latestLoad = id;\n\s+latestCheck = null;\n\s+post\(\{ id, type: "loaded", \.\.\.\(await loadLocal\(data\.files, id\)\) \}\);/);
+});
+
 test("requirements includes stay marked on repeat checks and shared cached reads, without marking a plain file", async () => {
   for (const option of ["-r", "-c"]) {
     const worker = workerCheck({
@@ -683,6 +803,35 @@ test("build lab results are fetched only for gap rows the driver marked as PyPI 
   assert.deepEqual(Object.keys(state.lab), ["fast-lib"]);
 });
 
+test("the package files loadLab() already fetches give the share card its ranks, and the card is redrawn with them", async () => {
+  const source = read("check.mjs").match(/^async function loadLab\(.*?^}$/ms)[0];
+  const urls = [];
+  const docs = { "fast-lib": { builds: [], rank: 12 }, odd: { builds: [], rank: "7" } };
+  const fetch = async (url) => {
+    urls.push(String(url));
+    const name = String(url).split("/").pop().replace(".json", "");
+    return name in docs ? { ok: true, json: async () => docs[name] } : { ok: false };
+  };
+  const calls = [];
+  const result = { rows: [
+    { name: "Fast_Lib", version: "2.0", gaps: ["3.15 win-amd64"], lookup: true },
+    { name: "odd", version: "1.0", gaps: ["3.15 win-amd64"], lookup: true },
+    { name: "gone", version: "1.0", gaps: ["3.15 win-amd64"], lookup: true },
+  ] };
+  const state = { lab: {}, result };
+  const loadLab = new Function("state", "fetch", "canonicalName", "LAB_LOOKUPS", "location", "renderTable", "renderShareCard", `${source}; return loadLab;`)(
+    state, fetch, checkLogic.canonicalName, 120, { href: "https://wheelgap.github.io/tracker/check/" },
+    () => calls.push("table"), () => calls.push("card"),
+  );
+  await loadLab(result);
+  assert.equal(urls.length, 3); // no request of its own: the same files as the build lab results
+  assert.deepEqual([state.lab["fast-lib"].rank, state.lab.odd.rank, state.lab.gone.rank ?? null], [12, null, null]);
+  assert.deepEqual(calls, ["table", "card"]);
+  // renderShareCard() hands pythonCard() the ranks it has, keyed by canonical name.
+  const render = read("check.mjs").match(/^function renderShareCard\(\) \{.*?^}$/ms)[0];
+  assert.match(render, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks, python\)/);
+});
+
 test("the badge is a small static image on the page's own origin, offered as Markdown under the copy buttons", () => {
   const svg = read("badge.svg");
   assert.ok(Buffer.byteLength(svg) < 1500, "around 1 KB");
@@ -708,7 +857,7 @@ test("the badge is a small static image on the page's own origin, offered as Mar
   // The default is what a visit with the repo alone checks by itself: autoPick() over the repo's own files, never
   // one a blob link or ?lock= added (`added`), so the link keeps lock= for that file; none when it would ask which.
   // With what the page knows of the root (autoPick()'s ctx, #238), so a repo it would ask about gets no default.
-  assert.match(page, /\$\("badge-md"\)\.textContent = badgeMarkdown\(state\.repo, r\.lockfile, autoPick\(state\.plan\.lockfiles\.filter\(\(l\) => !l\.added\), null, state\.pickContext \?\? \{\}\)\.lock\?\.path \?\? null\);/);
+  assert.match(page, /\$\("badge-md"\)\.textContent = state\.local \? "" : badgeMarkdown\(state\.repo, r\.lockfile, autoPick\(state\.plan\.lockfiles\.filter\(\(l\) => !l\.added\), null, state\.pickContext \?\? \{\}\)\.lock\?\.path \?\? null\);/);
   const repoFiles = [{ path: "pyproject.toml", offline: false }];
   const added = { path: "requirements/default.txt", offline: false, added: true };
   const defaultOf = (lockfiles) => checkLogic.autoPick(lockfiles.filter((l) => !l.added), null).lock?.path ?? null;
@@ -732,16 +881,18 @@ test("the workflow panel renders and copies the checked release, and clears stal
   assert.match(section[1], /Save this as <code>\.github\/workflows\/wheelgap\.yml<\/code>/);
   assert.match(section[1], /<pre><code id="workflow-yaml"><\/code><\/pre>/);
   assert.match(section[1], /<button type="button" class="action" id="copy-workflow">Copy workflow<\/button>/);
+  assert.match(section[1], /<a class="action" id="add-workflow" href="" target="_blank" rel="noopener" hidden>Add it to OWNER\/REPO<\/a>/);
 
   const source = read("check.mjs");
-  const functions = ["notCheckedCount", "renderNext", "hideResultSections", "render", "copy"].map((name) => {
+  const functions = ["notCheckedCount", "workflowBranch", "renderNext", "hideResultSections", "render", "copy"].map((name) => {
     const found = source.match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, "ms"));
     assert.ok(found, name);
     return found[0];
   }).join("\n");
   const ready = source.match(/^function onWorkerMessage\(\{ data \}\) \{.*?^}$/ms);
   const handler = source.match(/^\$\("copy-workflow"\)\.onclick = .*;$/m);
-  assert.ok(ready && handler, "the actual ready and copy handlers are used");
+  const branches = source.match(/^const editorBranches = new Map\(\);$/m);
+  assert.ok(ready && handler && branches, "the actual ready and copy handlers, and the branch lookups' cache, are used");
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
   const made = new Map();
   const $ = (id) => {
@@ -754,7 +905,7 @@ test("the workflow panel renders and copies the checked release, and clears stal
     return made.get(id);
   };
   const state = {
-    repo: { owner: "o", name: "r" }, plan: { lockfiles: [{ path: "uv.lock" }] },
+    repo: { owner: "o", name: "r" }, ref: "HEAD", plan: { lockfiles: [{ path: "uv.lock" }] },
     pythons: ["3.14", "3.14t"], platforms: ["linux-x86_64", "win-arm64"],
     result: {
       lockfile: "uv.lock", packages: 2, rows: [], private: [], outside_lock: [], config_index_url: false,
@@ -765,15 +916,27 @@ test("the workflow panel renders and copies the checked release, and clears stal
   };
   const copied = [];
   const timers = [];
+  // GitHub's API, stood in: the repo names its default branch, refs/heads/ has one branch, and anything else is a 404.
+  const lookups = [];
+  const answers = {
+    "https://api.github.com/repos/o/r": { full_name: "o/r", default_branch: "trunk" },
+    "https://api.github.com/repos/o/r/git/ref/heads/feature/ci": { ref: "refs/heads/feature/ci" },
+  };
+  const fetch = async (url, options) => {
+    lookups.push([url, options.headers.Accept]);
+    if (url.includes("/down/")) throw new TypeError("Failed to fetch");
+    return url in answers ? { ok: true, json: async () => answers[url] } : { ok: false, status: 404, json: async () => ({}) };
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   const env = {
-    ...checkLogic, $, state, el: () => ({}),
+    ...checkLogic, $, state, el: () => ({}), fetch,
     renderVerdict() {}, renderSetup() {}, renderTargets() {}, renderTable() {},
     navigator: { clipboard: { async writeText(text) { copied.push(text); } } },
     setTimeout: (fn) => { timers.push(fn); },
     status: () => assert.fail("copy should succeed"),
   };
   const view = new Function(...Object.keys(env),
-    `let wheelgapVersion = null; ${ready[0]}\n${functions}\n${handler[0]}\nreturn { renderNext, render, onWorkerMessage };`,
+    `let wheelgapVersion = null; ${branches[0]}\n${ready[0]}\n${functions}\n${handler[0]}\nreturn { renderNext, render, onWorkerMessage };`,
   )(...Object.values(env));
   const { renderNext, onWorkerMessage } = view;
   const version = read("worker.mjs").match(/^export const WHEELGAP = "wheelgap==([^"]+)";$/m)[1];
@@ -782,6 +945,20 @@ test("the workflow panel renders and copies the checked release, and clears stal
   assert.equal($("workflow").hidden, false);
   const yaml = checkLogic.workflowYaml(state.result, state.pythons, state.platforms, version);
   assert.equal($("workflow-yaml").textContent, yaml);
+  const add = $("add-workflow");
+  // Hidden until GitHub names the default branch (/new/HEAD is a 404), then shown with it, from one lookup.
+  assert.equal(add.hidden, true);
+  await settle();
+  assert.deepEqual(lookups, [["https://api.github.com/repos/o/r", "application/vnd.github+json"]]);
+  assert.equal(add.hidden, false);
+  assert.equal(add.textContent, "Add it to o/r");
+  const editor = new URL(add.href);
+  assert.equal(editor.origin + editor.pathname, "https://github.com/o/r/new/trunk");
+  assert.equal(editor.searchParams.get("filename"), ".github/workflows/wheelgap.yml");
+  assert.equal(editor.searchParams.get("value"), yaml);
+  renderNext();
+  assert.equal(add.hidden, false);
+  assert.equal(lookups.length, 1, "the branch is looked up once per repo and ref");
   const button = $("copy-workflow");
   button.textContent = "Copy workflow";
   await button.onclick({ currentTarget: button });
@@ -793,20 +970,22 @@ test("the workflow panel renders and copies the checked release, and clears stal
   const unavailable = [];
   state.result.lockfile = "my app/uv.lock";
   renderNext();
-  unavailable.push({ reason: "space in path", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent });
+  unavailable.push({ reason: "space in path", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent, add: $("add-workflow").hidden });
   assert.equal($("cli").textContent, checkLogic.cliCommand(state.result, state.pythons, state.platforms));
   state.result.lockfile = "uv.lock";
   onWorkerMessage({ data: { type: "ready", wheelgap: null } });
   renderNext();
-  unavailable.push({ reason: "version not available", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent });
+  unavailable.push({ reason: "version not available", hidden: $("workflow").hidden, text: $("workflow-yaml").textContent, add: $("add-workflow").hidden });
   assert.deepEqual(unavailable, [
-    { reason: "space in path", hidden: true, text: "" },
-    { reason: "version not available", hidden: true, text: "" },
+    { reason: "space in path", hidden: true, text: "", add: true },
+    { reason: "version not available", hidden: true, text: "", add: true },
   ]);
   onWorkerMessage({ data: { type: "ready", wheelgap: version } });
   renderNext();
   assert.equal($("workflow").hidden, false);
   assert.equal($("workflow-yaml").textContent, yaml);
+  assert.equal($("add-workflow").hidden, false);
+  assert.equal($("add-workflow").textContent, "Add it to o/r");
 
   for (const [lockfile, flags] of [
     ["requirements.txt", { includes: true, config_index_url: false }],
@@ -843,6 +1022,31 @@ test("the workflow panel renders and copies the checked release, and clears stal
   assert.equal($("workflow-yaml").textContent, updated);
   await button.onclick({ currentTarget: button });
   assert.deepEqual(copied, [yaml, updated], "copy reads the latest displayed text");
+  // A ref the check ran on: a branch the API confirms gets the link on that branch; a tag or a SHA (404) never does,
+  // nor does any ref when the lookup fails.
+  for (const [ref, branch] of [["feature/ci", "feature/ci"], ["v1.2.0", null], ["0123abcd", null]]) {
+    state.ref = ref;
+    renderNext();
+    assert.equal(add.hidden, true, ref);
+    await settle();
+    assert.equal(lookups.at(-1)[0], `https://api.github.com/repos/o/r/git/ref/heads/${ref}`);
+    assert.equal(add.hidden, branch === null, ref);
+    if (branch) assert.equal(new URL(add.href).pathname, "/o/r/new/feature%2Fci");
+    renderNext(); // and stays so: a 404 isn't looked up again
+    assert.equal(add.hidden, branch === null, ref);
+  }
+  const seen = lookups.length;
+  renderNext();
+  assert.equal(lookups.length, seen);
+  state.ref = "HEAD";
+  state.repo = { owner: "down", name: "r" };
+  renderNext();
+  await settle();
+  assert.equal(lookups.at(-1)[0], "https://api.github.com/repos/down/r");
+  assert.equal(add.hidden, true, "a failed lookup keeps it hidden");
+  assert.equal($("workflow").hidden, false, "the copy button is still offered");
+  state.repo = { owner: "o", name: "r" };
+
   // render() returns before renderNext() when every package was left private; hideResultSections must clear too.
   state.result.packages = 0;
   state.result.private = ["internal-package"];
@@ -897,14 +1101,14 @@ test("a clean verdict offers the README badge in the verdict card and hides it f
     };
     const fns = new Function(
       "$", "state", "el", "headline", "verdictText", "nextSection", "nextSteps", "sortPythons", "missedText", "cliCommand", "badgeMarkdown",
-      "pickLockfile", "autoPick", "privatePyprojectReason", "privateText", "shareText", "copy", "location", "targetOutsideLock", "environmentsText", "workflowYaml", "wheelgapVersion",
+      "pickLockfile", "autoPick", "privatePyprojectReason", "privateText", "shareText", "copy", "location", "targetOutsideLock", "environmentsText", "workflowYaml", "workflowEditorUrl", "wheelgapVersion", "directOnly",
       `${nc[0]}\n${rv[0]}\n${rn[0]}\n${countedSrc[0]}\n${shareSrc[0]}\nreturn { renderVerdict, renderNext };`,
     )(
       element, state, () => ({}), checkLogic.headline, checkLogic.verdictText, checkLogic.nextSection, checkLogic.nextSteps, checkLogic.sortPythons,
       checkLogic.missedText, checkLogic.cliCommand, checkLogic.badgeMarkdown, checkLogic.pickLockfile, checkLogic.autoPick,
       checkLogic.privatePyprojectReason, checkLogic.privateText, checkLogic.shareText,
       (button, text) => { button.copiedText = text; }, { href: "https://wheelgap.github.io/tracker/check/?repo=o/r" },
-      checkLogic.targetOutsideLock, checkLogic.environmentsText, checkLogic.workflowYaml, "9.8.7",
+      checkLogic.targetOutsideLock, checkLogic.environmentsText, checkLogic.workflowYaml, checkLogic.workflowEditorUrl, "9.8.7", checkLogic.directOnly,
     );
     fns.renderVerdict();
     fns.renderNext();
@@ -1305,11 +1509,11 @@ test("a platform page's preset adds its targets to the repo's own, and a result 
     },
   };
   new Function(
-    "$", "state", "el", "headline", "verdictText", "armVerdictText", "environmentsText", "nextSteps", "sortPythons", "missedText", "privatePyprojectReason", "privateText", "cliCommand",
+    "$", "state", "el", "headline", "verdictText", "armVerdictText", "environmentsText", "nextSteps", "sortPythons", "missedText", "privatePyprojectReason", "privateText", "cliCommand", "directOnly",
     `${ncMatch[0]}\n${rvMatch[0]}\nrenderVerdict();`,
   )(
     elStub, armState, () => ({}), checkLogic.headline, checkLogic.verdictText, checkLogic.armVerdictText, checkLogic.environmentsText, checkLogic.nextSteps,
-    checkLogic.sortPythons, checkLogic.missedText, checkLogic.privatePyprojectReason, checkLogic.privateText, checkLogic.cliCommand,
+    checkLogic.sortPythons, checkLogic.missedText, checkLogic.privatePyprojectReason, checkLogic.privateText, checkLogic.cliCommand, checkLogic.directOnly,
   );
   assert.equal(elStub("verdict").textContent, "4 of 6 packages install on ARM as-is; these 2 would build from source or fail");
 });
@@ -1824,7 +2028,7 @@ test("showInputError builds package and other-host hints as DOM nodes inside the
   assert.match(source, /if \(!repo\) return showInputError\(text\);/);
   assert.match(source, /if \(rawRepo\) \{\n\s+\$\("repo"\)\.value = rawRepo;\n\s+showInputError\(rawRepo\);/);
   assert.match(source, /if \(data\.id === undefined \? !state\.inputError : data\.id === seq\) status\(/);
-  assert.match(source, /if \(!state\.repo && !state\.inputError\) status\(`Ready\./);
+  assert.match(source, /if \(!state\.repo && !state\.local && !state\.inputError\) status\(`Ready\./);
   assert.match(source, /function start\(repo, query = null\) \{\n\s+state\.inputError = false;/);
 });
 
@@ -1897,11 +2101,11 @@ test("renderVerdict alerts on public extra indexes and avoids --index-url advice
     };
     const renderVerdict = new Function(
       "$", "state", "el", "headline", "verdictText", "nextSteps", "sortPythons", "missedText", "privatePyprojectReason",
-      "privateText", "cliCommand", "runCheck", "environmentsText", `${nc[0]}\n${rv[0]}; return renderVerdict;`,
+      "privateText", "cliCommand", "runCheck", "environmentsText", "directOnly", `${nc[0]}\n${rv[0]}; return renderVerdict;`,
     )(
       element, state, el, checkLogic.headline, checkLogic.verdictText, checkLogic.nextSteps,
       checkLogic.sortPythons, checkLogic.missedText, checkLogic.privatePyprojectReason, checkLogic.privateText,
-      checkLogic.cliCommand, () => {}, checkLogic.environmentsText,
+      checkLogic.cliCommand, () => {}, checkLogic.environmentsText, checkLogic.directOnly,
     );
     renderVerdict();
     return element("alerts").children.map((c) => c.attrs.text);
@@ -2173,4 +2377,285 @@ test("Python only starts when the visitor is about to check: the box's first foc
   assert.deepEqual(shown, ["Starting Python…"]);
   assert.equal(typeof first.onmessage, "function");
   assert.equal(typeof first.onerror, "function");
+});
+
+// The Python 3.15 share card under the verdict (check.mjs's renderShareCard() and its buttons).
+test("the share card's section sits right under the verdict, with named buttons and links and an alt text slot", () => {
+  const html = read("index.html");
+  const out = html.slice(html.indexOf('<main class="wrap" id="out" hidden>'), html.indexOf("</main>"));
+  const section = out.match(/<section aria-labelledby="py-card-title" class="py-card" id="py-card" hidden>(.*?)<\/section>/s);
+  assert.ok(section, "the section is in the result, hidden until a result is shown");
+  assert.ok(out.indexOf('class="verdict-card"') < out.indexOf('id="py-card"'), "after the verdict");
+  assert.ok(out.indexOf('id="py-card"') < out.indexOf('aria-labelledby="setup-title"'), "before the targets");
+  assert.match(section[1], /<h2 id="py-card-title">[^<]+<\/h2>/);
+  assert.match(section[1], /<img class="py-card-img" id="py-card-img" alt="" width="1280" height="640">/);
+  // Each control's accessible name: its text, with any visually hidden part.
+  const names = Object.fromEntries([...section[1].matchAll(/<(button|a)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)<\/\1>/g)].map((m) => [m[2], m[3].replace(/<[^>]+>/g, "")]));
+  assert.deepEqual(Object.keys(names).sort(), ["card-bluesky", "card-check", "card-copy", "card-download", "card-share", "card-switch", "card-x"]);
+  assert.equal(names["card-copy"], "Copy image");
+  assert.equal(names["card-download"], "Download image");
+  assert.equal(names["card-share"], "Share…");
+  // The two links open in a new tab, and say so to a screen reader.
+  assert.equal(names["card-x"], "Post on X (opens in a new tab)");
+  assert.equal(names["card-bluesky"], "Post on Bluesky (opens in a new tab)");
+  assert.match(section[1], /Post on X<span class="visually-hidden"> \(opens in a new tab\)<\/span><\/a>/);
+  for (const m of section[1].matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)) assert.match(m[0], /rel="noopener"/);
+  // Still only the one module script: no inline script, no external one.
+  assert.deepEqual([...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]), ['<script type="module" src="check.mjs">']);
+  // The CSP allows data: images (the preview), not blob: ones.
+  assert.match(html, /img-src 'self' data:;/);
+});
+
+function shareCardPage({ result, fixes = null, clipboard = true, canShare = null, pythons = ["3.14", "3.15"], lockfiles = [{ path: "uv.lock" }] } = {}) {
+  const source = read("check.mjs");
+  const render = source.match(/^function renderShareCard\(\) \{.*?^}$/ms)[0];
+  const canCopy = source.match(/^const canCopyImage = [\s\S]*?\);$/m)[0];
+  const handlers = ["card-check", "card-copy", "card-share"].map((id) => source.match(new RegExp(`^\\$\\("${id}"\\)\\.onclick = [\\s\\S]*?^};$`, "m"))[0]);
+  const ids = new Set([...read("index.html").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const made = new Map();
+  const $ = (id) => {
+    assert.ok(ids.has(id), `${id} exists in the page`);
+    if (!made.has(id)) made.set(id, {
+      hidden: true, textContent: "", href: "", src: "", alt: "", download: "", classList: { add() {}, remove() {} },
+      set innerHTML(value) { assert.fail("the share card's texts must go in as text"); },
+    });
+    return made.get(id);
+  };
+  const calls = [];
+  const state = { repo: { owner: "o", name: "r", ref: null }, result, fixes, pythons, platforms: ["linux-x86_64"], plan: { lockfiles }, pickContext: {} };
+  const drawn = [];
+  const drawCard = (card) => {
+    drawn.push(card);
+    return { toDataURL: () => "data:image/png;base64,AAAA", toBlob: (done) => done(new Blob(["png"], { type: "image/png" })) };
+  };
+  const navigator = {
+    clipboard: clipboard ? { write: async (items) => calls.push(["clipboard", items]) } : {},
+    ...(canShare ? { canShare, share: async (data) => calls.push(["share", data]) } : {}),
+  };
+  const ClipboardItem = clipboard ? class { constructor(items) { this.items = items; } } : undefined;
+  const URL = { createObjectURL: () => "blob:card", revokeObjectURL: () => {} };
+  const page = new Function(
+    "$", "state", "drawCard", "navigator", "ClipboardItem", "URL", "status", "runCheck", "sortPythons", "NEWEST_PYTHON",
+    "pythonCard", "cardAlt", "cardFilename", "postTexts", "postLinks", "shareUrls", "setTimeout", "cardMeasure", "autoPick", "cardPythonName",
+    `let shareCard = null; let cardDownloadUrl = null;\n${canCopy}\n${render}\n${handlers.join("\n")}\nreturn renderShareCard;`,
+  )(
+    $, state, drawCard, navigator, ClipboardItem, URL, (text, error) => calls.push(["status", text, error]),
+    () => calls.push(["runCheck", [...state.pythons]]), checkLogic.sortPythons, checkLogic.NEWEST_PYTHON, checkLogic.pythonCard,
+    checkLogic.cardAlt, checkLogic.cardFilename, checkLogic.postTexts, checkLogic.postLinks, checkLogic.shareUrls, () => {},
+    (text) => text.length * 18, // the canvas's measureText, stood in
+    checkLogic.autoPick, checkLogic.cardPythonName,
+  );
+  return { renderShareCard: page, $, state, calls, drawn };
+}
+
+const cardTargets = (pythons) => pythons.flatMap((python) => ["linux-x86_64", "win-amd64"].map((platform) => ({ label: `${python} ${platform}`, python, platform })));
+const cardBase = (pythons, rows = []) => ({
+  lockfile: "uv.lock", packages: 4, targets: cardTargets(pythons), outside_lock: [], outside_environments: [], unknown_environments: {},
+  rows, skipped: [], skipped_kinds: [], private: [], extra_indexes: [], looked_up: false,
+  per_target: Object.fromEntries(cardTargets(pythons).map((t) => [t.label, { wheel: 4, source: 0, missing: 0, unknown: 0 }])),
+});
+
+test("the free-threaded card uses its own targets and shares the selected verdict", async () => {
+  const label = "3.14t win-amd64";
+  const row = { name: "example", version: "1", gaps: [label], statuses: { [label]: "source" } };
+  const page = shareCardPage({ result: cardBase(["3.15", "3.14t"], [row]) });
+  page.renderShareCard();
+  assert.equal(page.drawn.at(-1).kind, "ready");
+  const toggle = page.$("card-switch");
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.textContent, "Show free-threaded Python 3.14 card");
+  toggle.onclick();
+  await Promise.resolve();
+  const card = page.drawn.at(-1);
+  assert.equal(card.eyebrow.toUpperCase(), "FREE-THREADED PYTHON 3.14");
+  assert.equal(card.headline, "o/r can't install from wheels on free-threaded Python 3.14 on Windows x64");
+  assert.deepEqual(card.blockers, ["example"]);
+  assert.equal(page.$("py-card-title").textContent, "On free-threaded Python 3.14");
+  assert.equal(toggle.textContent, "Show Python 3.15 card");
+  assert.match(page.$("card-download").download, /3\.14t\.png$/);
+  assert.match(new URL(page.$("card-x").href).searchParams.get("text"), /free-threaded Python 3\.14/);
+  toggle.onclick();
+  assert.equal(page.drawn.at(-1).python, "3.15");
+  assert.equal(page.$("py-card-title").textContent, "On Python 3.15");
+});
+
+test("a check with 3.14 and 3.14t but not 3.15 still offers 3.15, and can switch to the 3.14t card", () => {
+  const page = shareCardPage({ result: cardBase(["3.14", "3.14t"]), pythons: ["3.14", "3.14t"] });
+  page.renderShareCard();
+  assert.equal(page.$("py-card-body").hidden, true);
+  assert.equal(page.$("card-check").hidden, false);
+  assert.equal(page.$("card-check").textContent, "Check it on Python 3.15");
+  assert.equal(page.drawn.length, 0);
+  const toggle = page.$("card-switch");
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.textContent, "Show free-threaded Python 3.14 card");
+  toggle.onclick();
+  assert.equal(page.drawn.at(-1).headline, "o/r installs from wheels on free-threaded Python 3.14");
+  assert.equal(page.$("card-check").hidden, true);
+  toggle.onclick();
+  assert.equal(page.$("card-check").hidden, false);
+  page.$("card-check").onclick();
+  assert.deepEqual(page.calls.filter(([what]) => what === "runCheck"), [["runCheck", ["3.14", "3.14t", "3.15"]]]);
+});
+
+test("a new repo's card starts on the newest Python again, and the switch looks like the card's other buttons", () => {
+  const start = read("check.mjs").match(/^function start\(repo, query = null\) \{.*?^}$/ms)[0];
+  assert.match(start, /state\.threadedCard = false;/);
+  assert.match(read("index.html"), /<button type="button" class="action" id="card-switch" hidden><\/button>/);
+});
+
+test("a free-threaded-only result shares the newest checked t build and requires full coverage", () => {
+  const result = cardBase(["3.14t", "3.15t"]);
+  const page = shareCardPage({ result });
+  page.renderShareCard();
+  assert.equal(page.drawn.at(-1)?.headline, "o/r installs from wheels on free-threaded Python 3.15");
+  assert.equal(page.$("card-switch").hidden, true);
+  result.private.push("unverified");
+  page.renderShareCard();
+  assert.equal(page.$("py-card-body").hidden, true);
+  assert.match(page.$("py-card-note").textContent, /wasn't checked/);
+});
+
+test("a blocked result draws its card, says it in the alt text, and fills the post links", async () => {
+  const rows = [{ name: "numpy", version: "2.0", lookup: true, gaps: ["3.15 win-amd64"], unknown: [],
+    statuses: { "3.14 linux-x86_64": "wheel", "3.14 win-amd64": "wheel", "3.15 linux-x86_64": "wheel", "3.15 win-amd64": "source" } }];
+  const { renderShareCard, $, calls, drawn } = shareCardPage({ result: cardBase(["3.14", "3.15"], rows), canShare: () => true });
+  renderShareCard();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal($("py-card").hidden, false);
+  assert.equal($("py-card-body").hidden, false);
+  assert.equal($("card-check").hidden, true);
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0].kind, "blocked");
+  assert.equal($("py-card-img").src, "data:image/png;base64,AAAA");
+  assert.equal($("py-card-img").alt, checkLogic.cardAlt(drawn[0]));
+  // It installs from wheels on Linux: the headline says where it can't.
+  assert.equal($("py-card-img").alt, "Python 3.15. o/r can't install from wheels on Python 3.15 on Windows x64. Blocked by numpy. wheelgap.github.io/tracker/check.");
+  // The platforms checked are on the page, beside the card.
+  assert.match($("py-card-note").textContent, /^Checked on Linux x86_64 and Windows x64\. Share it: /);
+  // uv.lock is the file a visit with the repo alone checks, so the link leaves lock= out, as the badge's does.
+  const url = "https://wheelgap.github.io/tracker/check/?repo=o/r&py=3.14,3.15&t=linux-x86_64,win-amd64";
+  assert.equal(new URL($("card-x").href).searchParams.get("url"), url);
+  const post = "o/r can't install from wheels on Python 3.15 on Windows x64 yet: blocked by numpy. Check yours:";
+  assert.equal(new URL($("card-x").href).searchParams.get("text"), post);
+  assert.equal(new URL($("card-bluesky").href).searchParams.get("text"), `${post} ${url}`);
+  assert.equal($("card-download").href, "blob:card");
+  assert.equal($("card-download").download, "wheelgap-o-r-python-3.15.png");
+  assert.equal($("card-download").hidden, false);
+  assert.equal($("card-copy").hidden, false);
+  assert.equal($("card-share").hidden, false);
+  // The same card isn't drawn again (a lab or table re-render); new fixes that change it are.
+  renderShareCard();
+  assert.equal(drawn.length, 1);
+  // Copy and share hand over the PNG itself.
+  await $("card-copy").onclick({ currentTarget: $("card-copy") });
+  assert.equal(calls[0][0], "clipboard");
+  assert.ok(calls[0][1][0].items["image/png"] instanceof Promise);
+  assert.equal($("card-copy").textContent, "Image copied");
+  assert.deepEqual(calls[1], ["status", "Card image copied.", undefined]); // the live status says it too
+  await $("card-share").onclick();
+  assert.equal(calls[2][0], "share");
+  assert.equal(calls[2][1].files[0].name, "wheelgap-o-r-python-3.15.png");
+  assert.equal(calls[2][1].files[0].type, "image/png");
+  assert.equal(calls[2][1].text, `${post} ${url}`);
+});
+
+test("the shared link keeps lock= when the file isn't the one the page picks by itself", () => {
+  const result = { ...cardBase(["3.15"]), lockfile: "backend/uv.lock" };
+  const page = shareCardPage({ result, lockfiles: [{ path: "uv.lock" }, { path: "backend/uv.lock" }] });
+  page.renderShareCard();
+  assert.equal(new URL(page.$("card-x").href).searchParams.get("url"),
+    "https://wheelgap.github.io/tracker/check/?repo=o/r&lock=backend/uv.lock&py=3.15&t=linux-x86_64,win-amd64");
+});
+
+test("the share card names the blockers the tracker ranks first", () => {
+  const statuses = (bad) => ({ "3.15 linux-x86_64": "wheel", "3.15 win-amd64": bad ? "source" : "wheel" });
+  const rows = ["alpha", "Torch"].map((name) => ({ name, version: "1", lookup: true, gaps: ["3.15 win-amd64"], unknown: [], statuses: statuses(true) }));
+  const page = shareCardPage({ result: cardBase(["3.15"], rows) });
+  page.renderShareCard();
+  assert.match(page.$("py-card-img").alt, /Blocked by alpha and Torch\./);
+  page.state.lab = { torch: { ok: true, builds: [], rank: 30 }, alpha: { ok: false, builds: [], rank: null } };
+  page.renderShareCard();
+  assert.match(page.$("py-card-img").alt, /Blocked by Torch and alpha\./);
+  assert.match(new URL(page.$("card-x").href).searchParams.get("text"), /: blocked by Torch and alpha\./);
+  assert.equal(page.drawn.length, 2);
+});
+
+test("without image clipboard or file sharing, those buttons stay hidden", async () => {
+  const { renderShareCard, $ } = shareCardPage({ result: cardBase(["3.15"]), clipboard: false, canShare: () => false });
+  renderShareCard();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal($("py-card-body").hidden, false); // a clean result: the ready card
+  assert.match($("py-card-img").alt, /installs from wheels on Python 3\.15/);
+  assert.equal($("card-copy").hidden, true);
+  assert.equal($("card-share").hidden, true);
+  assert.equal($("card-download").hidden, false);
+  const none = shareCardPage({ result: cardBase(["3.15"]) }); // no navigator.canShare at all (most desktops)
+  none.renderShareCard();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(none.$("card-share").hidden, true);
+});
+
+test("without 3.15 in the check, the card section offers to add it; with no sure answer, it says why", () => {
+  const page = shareCardPage({ result: cardBase(["3.14"]), pythons: ["3.14"] });
+  page.renderShareCard();
+  assert.equal(page.$("py-card").hidden, false);
+  assert.equal(page.$("py-card-body").hidden, true);
+  assert.equal(page.$("card-check").hidden, false);
+  assert.equal(page.$("card-check").textContent, "Check it on Python 3.15");
+  assert.equal(page.drawn.length, 0);
+  page.$("card-check").onclick();
+  assert.deepEqual(page.calls, [["runCheck", ["3.14", "3.15"]]]);
+
+  const unknown = cardBase(["3.15"], [{ name: "mystery", version: "1", lookup: false, gaps: [], unknown: ["3.15 win-amd64"],
+    statuses: { "3.15 linux-x86_64": "wheel", "3.15 win-amd64": "unknown" } }]);
+  const none = shareCardPage({ result: unknown });
+  none.renderShareCard();
+  assert.equal(none.$("py-card-body").hidden, true);
+  assert.equal(none.$("card-check").hidden, true);
+  assert.match(none.$("py-card-note").textContent, /^No Python 3\.15 card: 1 package couldn't be checked on Python 3\.15/);
+  assert.equal(none.drawn.length, 0);
+});
+
+test("the card is drawn with the verdict and again when the fixes come in, and hidden with the result", () => {
+  const source = read("check.mjs");
+  const render = source.match(/^function render\(\) \{.*?^}$/ms)[0];
+  assert.match(render, /renderVerdict\(\);\n\s+if \(typeof renderShareCard === "function"\) renderShareCard\(\);/);
+  const message = source.match(/^function onWorkerMessage\(\{ data \}\) \{.*?^}$/ms)[0];
+  assert.match(message.slice(message.indexOf('data.type === "fixes"')), /renderShareCard\(\)/);
+  const hide = source.match(/^function hideResultSections\(.*?^}$/ms)[0];
+  assert.match(hide, /\$\("py-card"\)\.hidden = true;/);
+  // Untrusted names reach the card only through textContent, alt and fillText.
+  const card = source.slice(source.indexOf("const CARD_FONTS"), source.indexOf("async function copy("));
+  assert.doesNotMatch(card, /innerHTML|insertAdjacentHTML|outerHTML/);
+  assert.match(card, /ctx\.fillText\(op\.text, op\.x, op\.y\)/);
+  // The card's first line is fitted with the fonts it's drawn in.
+  assert.match(card, /pythonCard\(r, repoName, state\.fixes, cardMeasure, ranks, python\)/);
+  assert.match(card, /cardLayout\(card, cardMeasure\)/);
+});
+
+test("the verdict says a file was checked for its direct requirements whatever its requirements-file name", () => {
+  const source = read("check.mjs");
+  const fns = ["notCheckedCount", "renderVerdict"].map((name) => source.match(new RegExp(`^function ${name}\\(.*?^}$`, "ms"))[0]).join("\n");
+  const notes = (lockfile, looked_up = true) => {
+    const made = new Map();
+    const $ = (id) => {
+      if (!made.has(id)) made.set(id, { hidden: false, textContent: "", children: [], classList: { toggle() {} }, closest() { return this; }, replaceChildren(...kids) { this.children = kids; } });
+      return made.get(id);
+    };
+    const el = (tag, attrs = {}, ...kids) => ({ text: [attrs.text ?? "", ...kids.flat().map((k) => (typeof k === "string" ? k : k.text ?? ""))].join("") });
+    const state = {
+      repo: { owner: "o", name: "r" }, pythons: ["3.15"], platforms: ["linux-x86_64"], armPreset: false,
+      result: { lockfile, looked_up, packages: 2, listed: 2, targets: [{ label: "3.15 linux-x86_64", python: "3.15", platform: "linux-x86_64" }],
+        outside_lock: [], rows: [], skipped: [], private: [], extra_indexes: [] },
+    };
+    const env = { ...checkLogic, $, state, el, runCheck() {} };
+    new Function(...Object.keys(env), `${fns}; renderVerdict();`)(...Object.values(env));
+    return $("alerts").children.map((c) => c.text).filter((t) => t.includes("direct requirements"));
+  };
+  for (const file of ["requirements.txt", "requirements/prod.txt", "dev-requirements.txt", "constraints.txt", "deps.in", "pyproject.toml"]) {
+    assert.equal(notes(file).length, 1, file);
+  }
+  assert.deepEqual(notes("Pipfile.lock"), []); // looked up, but it locks the whole tree
+  assert.deepEqual(notes("uv.lock", false), []);
 });

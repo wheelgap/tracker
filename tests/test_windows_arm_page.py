@@ -12,7 +12,7 @@ import urllib.error
 from pathlib import Path
 
 from scripts import build_campaigns, build_platform_history, build_platform_pages, build_upstream_fixes as fixes
-from scripts import build_windows_arm
+from scripts import build_top100, build_windows_arm
 from table_checks import check_tables
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -385,6 +385,22 @@ class PageTests(unittest.TestCase):
             'href="../../platforms/windows-arm/"', build_platform_history.page(timeline, set(), 5000, fixes=True)
         )
         self.assertNotIn("platforms/windows-arm/", build_platform_history.page(timeline, set(), 5000))
+
+    def test_links_its_top100_grid_once_it_exists(self):
+        win = json.loads((ROOT / "data" / "upstream-fixes.json").read_text(encoding="utf-8"))
+        self.assertIn('<a href="top-100/">The top 100 PyPI packages on Windows on ARM with Python 3.15, as one grid</a>',
+                      build_windows_arm.page(win, {}, set(), top100=True))  # fmt: skip
+        self.assertNotIn("top-100/", build_windows_arm.page(win, {}, set()))
+        self.assertIn(build_top100.Grid("platforms/windows-arm/top-100", "3.15", "win-arm64"), build_top100.GRIDS)
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp)
+            args = (ROOT / "data/upstream-fixes.json", ROOT / "data/builds.json", ROOT / "data/coverage.json")
+            self.assertNotIn("top-100/", build_windows_arm.build(*args, site).read_text(encoding="utf-8"))
+            (site / "platforms" / "windows-arm" / "top-100").mkdir()
+            (site / "platforms" / "windows-arm" / "top-100" / "og.png").write_bytes(b"")  # a card alone isn't the page
+            self.assertNotIn("top-100/", build_windows_arm.build(*args, site).read_text(encoding="utf-8"))
+            (site / "platforms" / "windows-arm" / "top-100" / "index.html").write_text("x")
+            self.assertIn('href="top-100/"', build_windows_arm.build(*args, site).read_text(encoding="utf-8"))
 
 
 class TimelineTests(unittest.TestCase):

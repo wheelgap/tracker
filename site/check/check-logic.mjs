@@ -12,6 +12,8 @@ export const PLATFORMS = [
   ["win-arm64", "Windows on ARM"],
 ];
 export const PYTHONS = ["3.13", "3.14", "3.15", "3.14t", "3.15t"];
+// The newest Python the page checks (not free-threaded): the "+ Python 3.15" shortcut's and the share card's.
+export const NEWEST_PYTHON = PYTHONS.filter((v) => !v.endsWith("t")).at(-1);
 export const GAP = new Set(["source", "missing", "unknown"]);
 
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -244,6 +246,49 @@ const OFFLINE_KINDS = ["uv", "pylock", "poetry", "pdm"];
 // skips, or past its limit), a requirements file (*.txt, *.in) or pyproject.toml.
 export function isReadableFile(path) {
   return fileKind(path) !== null;
+}
+
+// --- A file dropped on the page (#332), for a project whose repo isn't public ---
+
+// The same limit as a repo's file (worker.mjs's MAX_FILE).
+export const MAX_DROP = 25 * 1024 * 1024;
+const DROP_NAMES = ["uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "pyproject.toml"];
+export const DROP_TYPES = "uv.lock, pylock.toml, poetry.lock, pdm.lock, requirements*.txt or pyproject.toml";
+const droppable = (name) => DROP_NAMES.includes(name) || /^requirements[A-Za-z0-9._-]*\.txt$/.test(name);
+
+// The files dropped or picked ({name, size} each) as the page checks them: {input, files} with `input` the file to
+// check and `files` every name to hand the worker, or {error} saying why not. One file, or one with the
+// pyproject.toml beside it (a poetry.lock's direct dependencies, a requirements file's or uv.lock's project settings),
+// read as it is read beside that file in a repo. The project's name for the card comes from that pyproject.toml too.
+export function droppedFiles(files) {
+  const list = [...(files || [])];
+  if (!list.length) return { error: "No file was dropped." };
+  if (list.length > 2) return { error: `Drop one file at a time (a ${DROP_TYPES}), with its pyproject.toml if it has one.` };
+  const bad = list.find((f) => !droppable(String(f?.name ?? "")));
+  if (bad) {
+    // A browser's second download of a file gets a number ("uv (1).lock"): the page reads it by its real name only.
+    const real = String(bad?.name ?? "").replace(/ ?\(\d+\)(?=\.[^.]+$)/, "");
+    if (real !== bad.name && droppable(real)) return { error: `${bad.name} isn't a file this page reads. Rename it to ${real} and drop it again.` };
+    return { error: `${bad?.name || "That file"} isn't a file this page reads. Drop a ${DROP_TYPES}.` };
+  }
+  const big = list.find((f) => !(f.size <= MAX_DROP));
+  if (big) return { error: `${big.name} is over 25 MB, too big to check in the browser. Run uvx wheelgap ${big.name} in your checkout instead.` };
+  const names = list.map((f) => f.name);
+  if (new Set(names).size < names.length) return { error: `Drop one ${names[0]}, not two.` };
+  if (list.length === 2) {
+    const other = names.find((n) => n !== "pyproject.toml");
+    if (!names.includes("pyproject.toml")) {
+      return { error: `Drop one file at a time, not ${names.join(" and ")}: only its pyproject.toml can come with it.` };
+    }
+    return { input: other, files: names };
+  }
+  return { input: names[0], files: names };
+}
+
+// The file the worker is told is loaded, as a repo's would be: plan()'s list for the dropped names, with the input
+// added when plan() doesn't list it by itself (pickRequestedFile()), so the dropped file is always the one checked.
+export function droppedPick(plan, input) {
+  return pickRequestedFile(plan.lockfiles, input, true, null);
 }
 
 // autoPick()'s `why` and `project`, only when it has them, so #229's answers keep their shape.
@@ -593,6 +638,35 @@ jobs:
 `;
 }
 
+// GitHub's new-file page, prefilled with the workflow: one click from a checker result opens the editor with the
+// workflow ready to commit, on `branch`, a branch name the GitHub API gave (branchFromAnswer()). Never HEAD: GitHub's
+// /new/HEAD is a 404, so with no branch known there's no link. GitHub's limit is around 8 KB, so a longer URL offers the
+// copy button only.
+const WORKFLOW_EDITOR_URL_LIMIT = 8000;
+export function workflowEditorUrl(repo, branch, yaml) {
+  if (!repo || !branch || branch === "HEAD" || !yaml) return null;
+  const url = `https://github.com/${repo.owner}/${repo.name}/new/${encodeURIComponent(branch)}?`
+    + new URLSearchParams({ filename: ".github/workflows/wheelgap.yml", value: yaml }).toString();
+  return url.length > WORKFLOW_EDITOR_URL_LIMIT ? null : url;
+}
+
+// Where the GitHub API says which branch a check of `ref` can commit to: for HEAD (or no ref), the repo itself, whose
+// default_branch it is; for any other ref, refs/heads/REF, which only a branch has (a tag or a commit SHA is a 404).
+export function branchLookupUrl(repo, ref) {
+  const api = `https://api.github.com/repos/${repo.owner}/${repo.name}`;
+  if (!ref || ref === "HEAD") return api;
+  return `${api}/git/ref/heads/${ref.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+// The branch name in branchLookupUrl()'s answer (null for none: a failed lookup, a tag or a SHA).
+export function branchFromAnswer(ref, answer) {
+  if (!ref || ref === "HEAD") {
+    const branch = answer?.default_branch;
+    return typeof branch === "string" && validRef(branch) ? branch : null;
+  }
+  return answer?.ref === `refs/heads/${ref}` ? ref : null;
+}
+
 const PACKAGE_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 
 // Read the published PyPI package name from a root setup.cfg ([metadata] name) or pyproject.toml ([project] name).
@@ -728,18 +802,104 @@ export function validIssuesUrl(url) {
   }
 }
 
+// --- "Ask upstream" (#343): the package's GitHub repository, from its PyPI project_urls, searched for open issues
+// that mention the Python. scripts/build_python315_page.py's github_repo() and issue_search_url() follow the same rules
+// (tests/ask_upstream_cases.json checks both).
+
+// A GitHub user or organization name (older ones, such as amol-, may end in a hyphen).
+const GITHUB_OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const GITHUB_REPO_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/;
+const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/;
+// Top-level github.com paths that are site pages, not a user or organization (wheelgap's pypi._GITHUB_RESERVED_PATHS).
+const GITHUB_RESERVED = new Set([
+  "about", "apps", "collections", "contact", "enterprise", "explore", "features", "join", "login", "marketplace",
+  "notifications", "orgs", "pricing", "readme", "search", "security", "settings", "signup", "site", "sponsors",
+  "topics", "trending", "users",
+]);
+// project_urls labels that name the source repository, normalised as PEP 753 does (punctuation and whitespace removed,
+// lowercased), in order of preference. Download last: TensorFlow links its repository only as .../tags there.
+const SOURCE_LABELS = ["source", "sourcecode", "repository", "code", "github", "homepage", "download"];
+const LABEL_DROP = /[!-/:-@[-`{-~ \t\n\r\x0b\x0c]/g;
+
+// OWNER/NAME for a repository name the links can use: GitHub's owner rule, and neither part "." or "..".
+function githubRepoName(repo) {
+  if (typeof repo !== "string") return false;
+  const parts = repo.split("/");
+  return parts.length === 2 && GITHUB_OWNER.test(parts[0]) && REPO_PART.test(parts[1]) && parts[1] !== "." && parts[1] !== "..";
+}
+
+// The package's github.com repository as OWNER/NAME, from the first project_urls entry (then home_page) under a source
+// label that is a github.com repository URL; null when none is.
+export function githubRepo(projectUrls, homePage = null) {
+  const byLabel = new Map();
+  const add = (label, url) => {
+    const key = label.replace(LABEL_DROP, "").toLowerCase();
+    if (!byLabel.has(key)) byLabel.set(key, []);
+    byLabel.get(key).push(url.trim());
+  };
+  if (projectUrls && typeof projectUrls === "object" && !Array.isArray(projectUrls)) {
+    for (const [label, url] of Object.entries(projectUrls)) if (typeof url === "string") add(label, url);
+  }
+  if (typeof homePage === "string") add("homepage", homePage);
+  for (const label of SOURCE_LABELS) {
+    for (const url of byLabel.get(label) || []) {
+      const m = /^[\x21-\x7E]+$/.test(url) ? url.match(GITHUB_REPO_URL) : null;
+      if (!m || GITHUB_RESERVED.has(m[1].toLowerCase())) continue;
+      const repo = `${m[1]}/${m[2]}`;
+      if (githubRepoName(repo)) return repo;
+    }
+  }
+  return null;
+}
+
+// GitHub's search of the repository's open issues that mention the Python: where to +1 the issue that asks, or open
+// one with GitHub's own button. Never a prefilled new issue.
+export function issueSearchUrl(repo, python) {
+  return `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open "${python}"`)}`;
+}
+
+// The upstream issues the tracker already knows for Python 3.15 (data/python-3.15-upstream.json's packages, which the
+// page fetches from KNOWN_UPSTREAM_PATH), by canonical name, keeping only links to a GitHub issue or pull request.
+export const KNOWN_UPSTREAM_PATH = "../data/python-3.15-upstream.json";
+const KNOWN_ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/(issues|pull)\/[1-9][0-9]{0,9}$/;
+export function knownUpstream(doc) {
+  const out = {};
+  const packages = doc?.packages;
+  if (!packages || typeof packages !== "object" || Array.isArray(packages)) return out;
+  for (const [name, entry] of Object.entries(packages)) {
+    if (typeof entry?.url === "string" && KNOWN_ISSUE_URL.test(entry.url)) out[canonicalName(name)] = entry.url;
+  }
+  return out;
+}
+
+// The "ask upstream" link for a package: the known Python 3.15 issue when the tracker has one and the page shows 3.15,
+// else the search of its GitHub repository (`repos`: canonical name -> OWNER/NAME, from the worker); null without one.
+export function askUpstream(name, python, repos = null, known = null) {
+  const key = canonicalName(name || "");
+  if (!key || !python) return null;
+  if (python === "3.15" && known?.[key] && KNOWN_ISSUE_URL.test(known[key])) {
+    return { text: "ask upstream", href: known[key], rel: "noopener nofollow" };
+  }
+  const repo = repos?.[key];
+  return githubRepoName(repo) ? { text: "ask upstream", href: issueSearchUrl(repo, python), rel: "noopener nofollow" } : null;
+}
+
 // The links under a row's Fix text when no release fixes it (`none` or `loses`) and no gap wheel fills it: the
-// package's tracker page when the tracker has it, and its maintainers' issue tracker when that's known and valid.
-// `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets none.
-export function fixLinks(row, f, trackerPkg = null, gapWheels = null) {
+// package's tracker page when the tracker has it, and where to ask its maintainers: "ask upstream" (askUpstream():
+// `upstream` is {python, repos, known}) when its GitHub repository is known, else its issue tracker when that's known
+// and valid. `trackerPkg` is what loadLab() kept for the package ({ok, builds, issues_url}). A row not looked up gets
+// none.
+export function fixLinks(row, f, trackerPkg = null, gapWheels = null, upstream = null) {
   if (!row || !f || row.lookup === false) return [];
   if (f.kind !== "none" && f.kind !== "loses") return [];
   if (gapWheels && gapWheelFixText(row, gapWheels)) return [];
   const links = [];
   const name = canonicalName(row.name || "");
   if (trackerPkg?.ok === true && name) links.push({ text: "coverage and build results", href: `../p/${name}/` });
+  const ask = upstream ? askUpstream(row.name, upstream.python, upstream.repos, upstream.known) : null;
   const issuesUrl = trackerPkg?.issues_url;
-  if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
+  if (ask) links.push(ask);
+  else if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
   return links;
 }
 
@@ -899,8 +1059,7 @@ export function nextSteps(pythons, platforms) {
   if (!platforms.includes("win-arm64")) add("Windows on ARM", pythons, [...platforms, "win-arm64"]);
   if (!platforms.includes("linux-aarch64")) add("Linux ARM64", pythons, [...platforms, "linux-aarch64"]);
   if (!platforms.includes("musl-x86_64") && !platforms.includes("musl-aarch64")) add("Alpine Linux", pythons, [...platforms, "musl-x86_64", "musl-aarch64"]);
-  const newest = PYTHONS.filter((v) => !v.endsWith("t")).at(-1);
-  if (!pythons.includes(newest)) add(`Python ${newest}`, [...pythons, newest], platforms);
+  if (!pythons.includes(NEWEST_PYTHON)) add(`Python ${NEWEST_PYTHON}`, [...pythons, NEWEST_PYTHON], platforms);
   const all = PLATFORMS.map(([p]) => p);
   const everyFt = ft ? [...pythons, ft] : pythons;
   if (out.length > 1) add("Everything", everyFt, all);
@@ -977,4 +1136,334 @@ export function inputHint(text) {
 export function labFor(builds, version, label) {
   if (!Array.isArray(builds)) return null;
   return builds.find((b) => b && b.target === label && b.version === version) ?? null;
+}
+
+// --- The share card: the repo on the newest Python (NEWEST_PYTHON) ---
+
+// scripts/share_cards.py's frame and text card, which the site's link previews are drawn with; tests/site/
+// check-logic.test.mjs keeps these the same as its WIDTH, HEIGHT, MARGIN, BAR, COLOURS, NAVY and AMBER.
+export const CARD = { width: 1280, height: 640, margin: 80, bar: 10 };
+export const CARD_COLOURS = { bg: "#f8f9fa", text: "#1a1f2c", muted: "#596579", freethreaded: "#eb6834", linux_aarch64: "#008300" };
+export const NAVY = "#1f4e79";
+export const AMBER = "#f2a900";
+export const CARD_ADDRESS = "wheelgap.github.io/tracker/check";
+const CARD_NAMES = 3; // the most blockers a card or a post names, before "and N more"
+export const CARD_SUB_SIZE = 32; // share_cards.py's sub-lines: regular, 32 units
+const BLOCKS = new Set(["source", "missing"]);
+
+const andList = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const someNames = (names, most) => (names.length <= most ? andList(names) : andList([...names.slice(0, most), `${names.length - most} more`]));
+const fixKey = (row) => `${row.name}==${row.version}`;
+
+// Whether a file was checked for its direct requirements only (as `uvx wheelgap FILE` does): a requirements file (any
+// name fileKind() reads as one: requirements/prod.txt, constraints.txt, dev.in) or a pyproject.toml looked up on PyPI.
+// What they pull in isn't known, so the verdict says so and the share card is never "ready".
+export function directOnly(result) {
+  return Boolean(result.looked_up) && ["requirements", "pyproject"].includes(fileKind(result.lockfile));
+}
+
+// Package.skip values that are the project's own code, not a dependency installed from Git, a URL or a path: the
+// project itself and workspace members. An editable counts only in a lockfile read offline (uv.lock, pylock.toml,
+// pdm.lock, poetry.lock), where it's a local folder: a requirements file's `-e git+https://...` is an editable too.
+function ownCode(kind, result) {
+  return kind === "virtual" || kind === "workspace" || (kind === "editable" && !result.looked_up);
+}
+
+// The page's own families of platforms: one named as a whole when every platform the page knows of it is in the list.
+const FAMILIES = [
+  ["Linux", ["linux-x86_64", "linux-aarch64"]],
+  ["Alpine Linux", ["musl-x86_64", "musl-aarch64"]],
+  ["macOS", ["macos-arm64", "macos-x86_64"]],
+  ["Windows", ["win-amd64", "win-arm64"]],
+];
+// Platforms in the page's words, in its order: by their labels ("Linux x86_64 and Windows on ARM"), or with `whole`,
+// a family the list has every platform of by its name ("Linux and Windows on ARM"), which is just as true and shorter.
+function platformsText(platforms, whole = false) {
+  const names = Object.fromEntries(PLATFORMS);
+  const parts = [];
+  for (const [family, members] of FAMILIES) {
+    const here = members.filter((p) => platforms.includes(p));
+    if (whole && here.length === members.length) parts.push(family);
+    else parts.push(...PLATFORMS.map(([p]) => p).filter((p) => here.includes(p)).map((p) => names[p]));
+  }
+  return andList(parts);
+}
+
+// A Python as the card, its post and its notes name it: "Python 3.15", or "free-threaded Python 3.14" for 3.14t.
+export function cardPythonName(python) {
+  return python.endsWith("t") ? `free-threaded Python ${python.slice(0, -1)}` : `Python ${python}`;
+}
+
+// The card for the result's `python` targets (NEWEST_PYTHON unless the page asks for a free-threaded build such as
+// 3.14t, which every line, post and note then names as cardPythonName() does), or why there's none. One of:
+// - {kind: "unchecked", python}: the check didn't include that Python, so the page offers to add it.
+// - {kind: "none", python, note}: nothing that can be said for sure (unknowns only, a lock whose requires-python leaves
+//   it out, packages that weren't checked): `note` says why.
+// - {kind: "blocked" | "ready", python, repo, eyebrow, colour, headline, emphasis, lines, address, blockers, platforms,
+//   failing, checked}: the card, worded as the Python 3.15 page's project cards (build_python315_page.py). "blocked"
+//   when a package has no wheel (`source` or `missing`) on a counted target of that Python. Where the project still
+//   installs from wheels on some of them, its headline says where it can't (`failing`). `blockers` names only those
+//   packages: first the ones `ranks` ranks (canonical name -> PyPI download rank, from the tracker's package files),
+//   most downloaded first, so the names people know lead; then the rest, most targets blocked first, then by name.
+//   `checked` says on which platforms (for the page: the card itself doesn't list them). "ready" only when that
+//   Python's view is clean as renderVerdict()'s isClean is, and stricter: every target counted, no unknown cell, no
+//   package left unchecked (a private index's, another index's, one from Git, a URL or a path), and a file that gives
+//   the whole dependency tree, not only its direct requirements (directOnly()).
+// `measure` (text, kind, size), as cardLayout() takes it, decides what fits on one line of the card: how many blockers
+// the first line names (3 at most), and whether a second line naming platforms fits. Without it, everything fits.
+export function pythonCard(result, repoName, fixes = null, measure = null, ranks = {}, python = NEWEST_PYTHON) {
+  const name = cardPythonName(python);
+  const targets = result.targets.filter((t) => t.python === python);
+  if (!targets.length) return { kind: "unchecked", python };
+  const none = (why) => ({ kind: "none", python, note: `No ${name} card: ${why}.` });
+  if (privatePyprojectReason(result)) return none(`${result.lockfile} wasn't checked`);
+  if (!result.packages) return none("no packages were checked");
+  if (result.outside_lock.includes(python)) {
+    return none(`${result.lockfile} only allows Python ${result.requires_python}, so there's nothing to check on ${name}`);
+  }
+  const counted = targets.filter((t) => !targetOutsideLock(result, t) && !result.unknown_environments?.[t.label]);
+  const platforms = PLATFORMS.map(([p]) => p).filter((p) => counted.some((t) => t.platform === p));
+  const platformOf = Object.fromEntries(counted.map((t) => [t.label, t.platform]));
+  const fits = (text) => !measure || measure(text, "regular", CARD_SUB_SIZE) <= CARD.width - 2 * CARD.margin;
+  const card = (kind, colour, headline, lines, extra) => ({
+    kind, python, repo: repoName, eyebrow: `${name[0].toUpperCase()}${name.slice(1)}`, colour, headline, emphasis: repoName, lines,
+    address: CARD_ADDRESS, platforms, checked: `Checked on ${platformsText(platforms)}`, ...extra,
+  });
+
+  const byName = new Map();
+  for (const row of result.rows) {
+    const labels = counted.map((t) => t.label).filter((l) => BLOCKS.has(row.statuses?.[l]) && row.gaps.includes(l));
+    if (!labels.length) continue;
+    const key = canonicalName(row.name);
+    if (!byName.has(key)) byName.set(key, { name: row.name, labels: new Set(), rows: [] });
+    const b = byName.get(key);
+    for (const l of labels) b.labels.add(l);
+    b.rows.push({ row, labels });
+  }
+  if (byName.size) {
+    const rank = (b) => (Number.isInteger(ranks?.[canonicalName(b.name)]) ? ranks[canonicalName(b.name)] : Infinity);
+    const blockers = [...byName.values()].sort((a, b) => (rank(a) - rank(b) || 0)
+      || b.labels.size - a.labels.size || a.name.localeCompare(b.name));
+    const n = blockers.length;
+    const failing = platforms.filter((p) => blockers.some((b) => [...b.labels].some((l) => platformOf[l] === p)));
+    // Where it installs from wheels on some of the platforms, where it can't; on every one, no qualifier.
+    const where = failing.length < platforms.length ? ` on ${platformsText(failing, true)}` : "";
+    // A blocker counts as fixed only when a newer release has a wheel for every target it blocks, without dropping
+    // one it has elsewhere (`found`; a `loses` target isn't a fix).
+    const fixed = blockers.filter((b) => b.rows.every(({ row, labels }) => {
+      const fix = fixes?.[fixKey(row)];
+      return fix && labels.every((l) => Object.hasOwn(fix.found || {}, l));
+    })).length;
+    // The first line never wraps: as many names as fit on it, else only how many there are.
+    let first = null;
+    for (let most = Math.min(CARD_NAMES, n); most > 0 && !first; most--) {
+      const text = `Blocked by ${someNames(blockers.map((b) => b.name), most)}`;
+      if (fits(text)) first = text;
+    }
+    const lines = [first ?? `Blocked by ${n} ${n === 1 ? "package" : "packages"}`];
+    if (fixed) {
+      const who = n === 1 ? "It has" : fixed === n ? (n === 2 ? "Both have" : `All ${n} have`) : `${fixed} of them ${fixed === 1 ? "has" : "have"}`;
+      lines.push(`${who} a ${name} wheel in a newer release`);
+    } else if (n === 1) {
+      // No wheel where it blocks, and its lookup found none in a newer release: said for those platforms, or plainly
+      // when they're every platform the page knows.
+      const [b] = blockers;
+      const fix = b.rows.length === 1 ? fixes?.[fixKey(b.rows[0].row)] : null;
+      const noNewerWheel = fix && b.rows[0].labels.every((l) => !Object.hasOwn(fix.found || {}, l) && !(fix.loses || []).includes(l));
+      const its = platforms.filter((p) => [...b.labels].some((l) => platformOf[l] === p));
+      const text = its.length === PLATFORMS.length
+        ? `It has no ${name} wheel yet`
+        : `It has no ${name} wheel for ${platformsText(its, true)} yet`;
+      if (noNewerWheel && fits(text)) lines.push(text);
+    }
+    return card("blocked", CARD_COLOURS.freethreaded, `${repoName} can't install from wheels on ${name}${where}`, lines,
+      { blockers: blockers.map((b) => b.name), failing });
+  }
+
+  if (targets.some((t) => targetOutsideLock(result, t))) return none(`${result.lockfile} isn't locked for every ${name} target picked`);
+  if (counted.length < targets.length) return none(`the lock's environments don't say whether every ${name} target is covered`);
+  const labels = counted.map((t) => t.label);
+  const unknown = new Set(result.rows.filter((r) => labels.some((l) => r.statuses?.[l] === "unknown" || (r.unknown || []).includes(l))).map((r) => r.name)).size;
+  if (unknown) {
+    return none(`${unknown} ${unknown === 1 ? "package" : "packages"} couldn't be checked on ${name}, so this page can't say whether it installs from wheels there`);
+  }
+  const notChecked = (result.private || []).length;
+  if (notChecked) {
+    return none(`${notChecked} ${notChecked === 1 ? "package wasn't" : "packages weren't"} checked (${notChecked === 1 ? "its" : "their"} index isn't known to be PyPI)`);
+  }
+  if ((result.extra_indexes || []).length) return none(`${result.lockfile} also installs from ${andList(result.extra_indexes)}, which this page doesn't read`);
+  // renderVerdict()'s note: what a requirements file or pyproject.toml pulls in isn't known.
+  if (directOnly(result)) {
+    return none(`only the direct requirements in ${result.lockfile} were checked, not the whole dependency tree (a lockfile such as uv.lock gives that)`);
+  }
+  const skipped = (result.skipped || []).filter((name) => !(result.private || []).includes(name));
+  if (skipped.length && !(Array.isArray(result.skipped_kinds) && result.skipped_kinds.every((k) => ownCode(k, result)))) {
+    return none("some dependencies come from Git, a URL or a path, not an index, and may be built when they're installed");
+  }
+  const clean = labels.every((l) => {
+    const c = result.per_target?.[l];
+    return c && c.wheel > 0 && c.source + c.missing + c.unknown === 0;
+  });
+  if (!clean) return none(`not every ${name} target has a package with a wheel to count`);
+  return card("ready", CARD_COLOURS.linux_aarch64, `${repoName} installs from wheels on ${name}`,
+    [`Every dependency has a wheel on ${platformsText(platforms)}`], { blockers: [], failing: [] });
+}
+
+// The card's text, for its <img>'s alt: the same words, in the same order.
+export function cardAlt(card) {
+  return `${[card.eyebrow, card.headline, ...card.lines, card.address].join(". ")}.`;
+}
+
+// The post for a card, before its link: the Python 3.15 page's post_text() shape, ending " Check yours:". The first
+// that is at most `room` long, as `length` counts (code points by default), of: the blockers named 3, 2 or 1 at a
+// time, then how many there are, then the headline alone; for a ready card, its platforms by label, by family, then
+// how many. Then a question that claims nothing. null when not even that fits.
+const codePoints = (text) => [...text].length;
+export function postText(card, room, length = codePoints) {
+  const tail = " Check yours:";
+  const say = [];
+  if (card.kind === "ready") {
+    const lead = `${card.headline} on`;
+    say.push(`${lead} ${platformsText(card.platforms)}.`, `${lead} ${platformsText(card.platforms, true)}.`);
+    if (card.platforms.length > 1) say.push(`${lead} ${card.platforms.length} platforms.`);
+  } else {
+    const n = card.blockers.length;
+    const lead = `${card.headline} yet`;
+    for (let most = Math.min(CARD_NAMES, n); most > 0; most--) say.push(`${lead}: blocked by ${someNames(card.blockers, most)}.`);
+    say.push(`${lead}: blocked by ${n} ${n === 1 ? "package" : "packages"}.`, `${lead}.`);
+  }
+  say.push(`Can it install from wheels on ${cardPythonName(card.python)}?`);
+  return say.map((text) => `${text}${tail}`).find((text) => length(text) <= room) ?? null;
+}
+
+// X's and Bluesky's limits. X counts any link as 23 characters and takes it in its own `url` parameter (it adds a space
+// before it); it counts a character as 1 in its Latin and punctuation ranges and as 2 elsewhere (twitter-text's
+// weighting). Bluesky counts graphemes (code points here, close enough for this text) and takes the link in the text.
+export const X_LIMIT = 280;
+export const X_LINK = 23;
+export const BLUESKY_LIMIT = 300;
+const X_LIGHT = [[0x0, 0x10ff], [0x2000, 0x200d], [0x2010, 0x201f], [0x2032, 0x2037]];
+export function xLength(text) {
+  return [...text].reduce((n, c) => n + (X_LIGHT.some(([lo, hi]) => c.codePointAt(0) >= lo && c.codePointAt(0) <= hi) ? 1 : 2), 0);
+}
+
+// Each site's post, {text, url}, naming as many blockers as its own limit leaves room for beside the link. `urls` are
+// shareUrls(), the one that runs the same check first: X counts any of them as 23, so it takes that one. Bluesky takes
+// it too when any text fits beside it. A shorter link checks something else (another file, ref or platforms), so it
+// only ever goes with the question that claims nothing; the last (the page's own address) always leaves room for that.
+export function postTexts(card, urls) {
+  const x = { text: postText(card, X_LIMIT - 1 - X_LINK, xLength), url: urls[0] };
+  const same = postText(card, BLUESKY_LIMIT - 1 - codePoints(urls[0]));
+  if (same) return { x, bluesky: { text: same, url: urls[0] } };
+  const question = `Can it install from wheels on ${cardPythonName(card.python)}? Check yours:`;
+  const url = urls.slice(1).find((u) => codePoints(question) + 1 + codePoints(u) <= BLUESKY_LIMIT) ?? CHECK_URL;
+  return { x, bluesky: { text: question, url } };
+}
+
+// The links a post can carry, the one that runs this result's check again first: the repo, ref, file, Pythons and
+// platforms, with lock= only when the file isn't the one the page picks by itself (`defaultLock`, as badgeMarkdown()
+// leaves it out). Then, for a site that counts the whole link, shorter ones: without the file, the repo on the card's
+// `python` alone (so Bluesky's question about a 3.14t card links to a 3.14t check), and the page's own address.
+// A dropped file (no `repo`) can't be checked again from a link, so its posts link to the page itself.
+export function shareUrls(repo, result, defaultLock = null, python = NEWEST_PYTHON) {
+  if (!repo) return [CHECK_URL];
+  const pythons = sortPythons(result.targets.map((t) => t.python));
+  const platforms = PLATFORMS.map(([p]) => p).filter((p) => result.targets.some((t) => t.platform === p));
+  const lockfile = result.lockfile === defaultLock ? null : result.lockfile;
+  return [...new Set([
+    `${CHECK_URL}?${toQuery({ repo, lockfile, pythons, platforms })}`,
+    `${CHECK_URL}?${toQuery({ repo, pythons, platforms })}`,
+    `${CHECK_URL}?${toQuery({ repo: { owner: repo.owner, name: repo.name }, pythons: [python] })}`,
+    CHECK_URL,
+  ])];
+}
+
+// "Post on X" and "Post on Bluesky", from postTexts(): X takes the link on its own, Bluesky after the text.
+export function postLinks(posts) {
+  const enc = encodeURIComponent;
+  return {
+    x: `https://x.com/intent/post?text=${enc(posts.x.text)}&url=${enc(posts.x.url)}`,
+    bluesky: `https://bsky.app/intent/compose?text=${enc(`${posts.bluesky.text} ${posts.bluesky.url}`)}`,
+  };
+}
+
+// A dropped file's card is named for its project (`repo` null, `name` from its pyproject.toml, if any).
+export function cardFilename(repo, python, name = null) {
+  if (!repo) return `wheelgap-${canonicalName(name || "project")}-python-${python}.png`;
+  return `wheelgap-${repo.owner}-${repo.name}-python-${python}.png`;
+}
+
+// share_cards.py's wrap(): text in lines no wider than width (a word wider than that gets a line of its own).
+function wrapText(measure, text, kind, size, width) {
+  const lines = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (lines.length && measure(`${lines.at(-1)} ${word}`, kind, size) <= width) lines[lines.length - 1] += ` ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
+
+// What to draw for a card, in its 1280x640 units, as share_cards.py's _frame() and _text_card() lay it out. `measure`
+// (text, kind, size) gives a text's width in the font kind ("bold", "regular", "mono" or "mono-bold") at that size.
+// Each item is {type: "rect", x, y, w, h, colour}, {type: "logo", x, y, size} (site/favicon.svg, size units square) or
+// {type: "text", x, y, text, kind, size, colour, baseline} ("top", "middle" or "alphabetic": Pillow's la, lm and ls).
+// Unlike the CI cards, a repo's name can be any length: the headline gets smaller until its longest word fits, and the
+// text smaller until it all fits above the address.
+export function cardLayout(card, measure) {
+  const { width: W, height: H, margin: M, bar: BAR } = CARD;
+  const text = (x, y, t, kind, size, colour, baseline = "top") => ({ type: "text", x, y, text: t, kind, size, colour, baseline });
+  const ops = [
+    { type: "rect", x: 0, y: 0, w: W, h: H, colour: CARD_COLOURS.bg },
+    { type: "logo", x: M, y: 34, size: 44 },
+    text(M + 56, 56, "wheel", "mono-bold", 30, NAVY, "middle"),
+    text(M + 56 + measure("wheel", "mono-bold", 30), 56, "gap", "mono-bold", 30, AMBER, "middle"),
+    text(M, H - BAR - 34, card.address, "mono", 24, CARD_COLOURS.muted, "alphabetic"),
+    { type: "rect", x: 0, y: H - BAR, w: W, h: BAR, colour: NAVY },
+  ];
+  const width = W - 2 * M;
+  const room = H - BAR - 96 - 118;
+  const eyebrowH = 30 + 26;
+  const plan = (size, subSize) => {
+    let lines = wrapText(measure, card.headline, "bold", size, width);
+    const widest = Math.max(...lines.map((l) => measure(l, "bold", size)));
+    if (widest > width) { // one word (a long repo name) wider than the card: smaller, until it fits
+      size = Math.max(12, Math.floor((size * width) / widest));
+      lines = wrapText(measure, card.headline, "bold", size, width);
+    }
+    const subs = card.lines.flatMap((t) => wrapText(measure, t, "regular", subSize, width));
+    const headLh = Math.round(size * 1.16);
+    const subLh = Math.round(subSize * 1.44);
+    const total = eyebrowH + headLh * lines.length + (subs.length ? 28 + subLh * subs.length : 0);
+    return { size, lines, subSize, subs, headLh, subLh, total };
+  };
+  // share_cards.py's fit(): the largest size at which the headline takes at most 3 lines; then, only if the whole
+  // card doesn't fit, smaller headline and sub-line sizes.
+  const sizes = [68, 64, 60, 56, 52, 48];
+  let p = sizes.map((s) => plan(s, 32)).find((q) => q.lines.length <= 3) ?? plan(48, 32);
+  for (const [s, sub] of [[44, 32], [40, 30], [36, 28], [32, 26], [28, 24]]) {
+    if (p.total <= room) break;
+    p = plan(Math.min(s, p.size), sub);
+  }
+  let y = 118 + Math.max(0, Math.floor((room - p.total) / 2));
+  ops.push(text(M, y, card.eyebrow.toUpperCase(), "mono-bold", 30, card.colour));
+  y += eyebrowH;
+  const emphasis = card.headline.startsWith(card.emphasis) ? card.emphasis.split(/\s+/).length : 0;
+  let word = 0;
+  for (const line of p.lines) {
+    let x = M;
+    const parts = line.split(" ");
+    parts.forEach((part, i) => {
+      const t = i === parts.length - 1 ? part : `${part} `;
+      ops.push(text(x, y, t, "bold", p.size, word < emphasis ? card.colour : CARD_COLOURS.text));
+      x += measure(t, "bold", p.size);
+      word += 1;
+    });
+    y += p.headLh;
+  }
+  y += 28;
+  for (const line of p.subs) {
+    ops.push(text(M, y, line, "regular", p.subSize, CARD_COLOURS.muted));
+    y += p.subLh;
+  }
+  return ops;
 }

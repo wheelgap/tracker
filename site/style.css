@@ -70,6 +70,9 @@ h2 { font-size: 1.25rem; margin: 0 0 8px; letter-spacing: -0.01em; }
    checker's ol#platforms: lists with a class or id) keep the page's full width. */
 main > p, section > p, .note, details.fold > p,
 section > :is(ul, ol):not([class], [id]), details.fold > ul:not([class], [id]) { max-width: var(--wg-measure); }
+/* A page's own share image shown on it (the top-100 grid), scaled down to the column on a narrow screen. */
+.share-grid { margin: 24px 0 0; }
+.share-grid img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 
 .tabs { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line); border-radius: 21px; padding: 3px; background: var(--surface); }
 .tabs button {
@@ -177,6 +180,16 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .check-box a { font-weight: 600; }
 .check-box p + p { margin-top: 8px; color: var(--muted); font-size: 0.9rem; }
 .check-box code { color: var(--text); }
+
+/* The share links on each Python 3.15 project's page (python-3.15/p/OWNER/NAME/): plain links to X's and Bluesky's own
+   compose pages, no script. The page's address below them wraps on a phone. */
+.share-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+.share-link {
+  display: inline-block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--text); font-weight: 600; text-decoration: none;
+}
+.share-link:hover { border-color: var(--accent); color: var(--accent); }
+.share-links + .meta code { overflow-wrap: anywhere; }
 
 /* Platform history (platforms/history/): headline numbers and the inline SVG chart. */
 .stats { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }

@@ -11,6 +11,7 @@ from scripts import (
     build_free_threaded,
     build_platform_history,
     build_platform_pages,
+    build_top100,
     build_upstream_fixes,
     build_windows_arm,
 )
@@ -141,6 +142,22 @@ class PageTests(unittest.TestCase):
         win = json.loads((ROOT / "data" / "upstream-fixes.json").read_text(encoding="utf-8"))
         self.assertIn("platforms/free-threaded/", build_windows_arm.page(win, {}, set(), free_threaded=True))
         self.assertNotIn("platforms/free-threaded/", build_windows_arm.page(win, {}, set()))
+
+    def test_links_its_top100_grid_once_it_exists(self):
+        ft = json.loads((ROOT / "data" / "upstream-fixes-freethreaded.json").read_text(encoding="utf-8"))
+        self.assertIn('<a href="top-100/">The top 100 PyPI packages on free-threaded Python 3.14t, as one grid</a>',
+                      build_free_threaded.page(ft, {}, set(), top100=True))  # fmt: skip
+        self.assertNotIn("top-100/", build_free_threaded.page(ft, {}, set()))
+        self.assertIn(build_top100.Grid("platforms/free-threaded/top-100", "3.14t"), build_top100.GRIDS)
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp)
+            args = (ROOT / "data/upstream-fixes-freethreaded.json", ROOT / "data/builds.json", ROOT / "data/coverage.json")
+            self.assertNotIn("top-100/", build_free_threaded.build(*args, site).read_text(encoding="utf-8"))
+            (site / "platforms" / "free-threaded" / "top-100").mkdir()
+            (site / "platforms" / "free-threaded" / "top-100" / "og.png").write_bytes(b"")  # a card alone isn't the page
+            self.assertNotIn("top-100/", build_free_threaded.build(*args, site).read_text(encoding="utf-8"))
+            (site / "platforms" / "free-threaded" / "top-100" / "index.html").write_text("x")
+            self.assertIn('href="top-100/"', build_free_threaded.build(*args, site).read_text(encoding="utf-8"))
 
     def test_breadcrumbs_name_each_page_by_its_short_name(self):
         # Platforms › the page's own short name (the same constant as its link preview card's, and the start of its

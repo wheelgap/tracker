@@ -64,7 +64,7 @@ jobs:
         with:
           ref: main # the latest history, even if this run waited behind another scan
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache: the build lab runs package code on main and could write entries this restores.
           enable-cache: false
@@ -103,6 +103,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: uv run --no-project --with "$WHEELGAP_INSTALL" python scripts/scan_issues.py data/coverage.json
+      - name: Look for Python 3.16 wheels in the top packages
+        # Extra data (#326): the latest release of each of the top 100 packages with compiled wheels, matched against
+        # Python 3.16 by wheelgap's tag rules (about 100 PyPI lookups and one to python.org). If it fails or PyPI is
+        # slow, the previous data/python-3.16.json stays and the night's scan is still published.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: uv run --no-project --with "$WHEELGAP_INSTALL" python scripts/scan_python316.py data/coverage.json data/python-3.16.json
       - name: Update history
         run: python3 scripts/update_history.py data/coverage.json data/history.json
       - name: Record the wheels gained and lost
@@ -127,6 +134,7 @@ jobs:
             data/history.json
             data/changes.json
             data/drops.json
+            data/python-3.16.json
             data/campaigns/
 
   pip-check:
@@ -144,7 +152,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache: the build lab runs package code on main and could write entries this restores.
           enable-cache: false
@@ -191,7 +199,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/lockdown_projects.py heads data/lockdown_projects.toml "$RUNNER_TEMP/heads.json"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache: the build lab runs package code on main and could write entries this restores.
           enable-cache: false
@@ -265,6 +273,16 @@ jobs:
               echo "::warning::Not committing lockdown.json: it failed scripts/check_lockdown.py"
             fi
           fi
+          # The Python 3.16 file comes from the scan job, which ran third-party code: commit it only if it has exactly the
+          # shape scan_python316.py writes (stdlib check, size cap). Otherwise the previous one stays.
+          if [ -f data/python-3.16.json ] && [ ! -L data/python-3.16.json ]; then
+            if python3 scripts/build_python316_page.py --check data/python-3.16.json; then
+              git add data/python-3.16.json
+            else
+              echo "::warning::Not committing python-3.16.json: it failed build_python316_page.py --check"
+              git checkout -- data/python-3.16.json
+            fi
+          fi
           # Baselines: the artifact comes from a job that ran third-party code, so undo any change to the
           # committed ones and add only new files named data/campaigns/<campaign id>.json.
           if [ -n "$(git ls-files data/campaigns)" ]; then git checkout -- data/campaigns; fi
@@ -286,8 +304,11 @@ jobs:
           exit 1
 
   cards:
-    # Extra: the link preview images (og:image) of the Windows on ARM, free-threaded and Platform history pages, drawn
-    # by scripts/share_cards.py from the same data and functions as the pages. Drawing runs third-party code (Pillow),
+    # Extra: the link preview images (og:image) of the Windows on ARM, free-threaded, Platform history and Python 3.15
+    # pages, of each project's page under python-3.15/p/ and each most-wanted package's page under
+    # python-3.15/most-wanted/, of the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100,
+    # platforms/windows-arm/top-100), and of the top 500 package pages (p/NAME/, about 640 PNGs in all, under a minute), drawn by
+    # scripts/share_cards.py from the same data and functions as the pages. Drawing runs third-party code (Pillow),
     # so it's a job of its own with a read-only token, like the scan, and publish copies a card in only after checking
     # it (a 1280x640 PNG, drawn from the numbers publish itself computes). Whatever happens here the site publishes;
     # a page without its card uses the site's og.png.
@@ -303,7 +324,7 @@ jobs:
         with:
           ref: main # the data publish reads, including anything the commit job just pushed
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # No cache: the build lab runs package code on main and could write entries this restores.
           enable-cache: false
@@ -313,7 +334,7 @@ jobs:
         run: |
           uv run --no-project --with "$PILLOW" python scripts/share_cards.py draw cards \
             data/upstream-fixes.json data/upstream-fixes-freethreaded.json data/builds.json data/upstream-proofs.json data/timeline.json \
-            data/python-3.15-projects.json \
+            data/python-3.15-projects.json data/coverage.json \
             || echo "::warning::Couldn't draw every link preview card; the pages without one use the site's og.png."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -358,12 +379,12 @@ jobs:
           # that way; this stamps the copies of site/'s own (scripts/assets.py).
           python3 scripts/assets.py _site
           cp data/*.json _site/data/
-          # The three pages' link preview cards, before those pages are built (each names its card only if it's in the
-          # site). Stdlib only: a card from the cards job is copied in only if it's a 1280x640 PNG drawn from the card
-          # this data gives; otherwise it warns and that page keeps the site's og.png.
+          # The pages' link preview cards (python-3.15/p/'s project pages' too), before those pages are built (each
+          # names its card only if it's in the site). Stdlib only: a card from the cards job is copied in only if it's a
+          # 1280x640 PNG drawn from the card this data gives; otherwise it warns and that page keeps the site's og.png.
           python3 scripts/share_cards.py install "$RUNNER_TEMP/cards" _site \
             data/upstream-fixes.json data/upstream-fixes-freethreaded.json data/builds.json data/upstream-proofs.json data/timeline.json \
-            data/python-3.15-projects.json \
+            data/python-3.15-projects.json data/coverage.json \
             || echo "::warning::share_cards install failed, so the pages use the site's og.png"
           python3 scripts/build_lookup.py data/coverage.json _site/data/packages
           python3 scripts/build_csv.py data/coverage.json _site/data/coverage.csv \
@@ -392,6 +413,17 @@ jobs:
           if ! python3 scripts/build_blockers.py data/coverage.json _site/data/blockers.json; then
             echo "::warning::build_blockers failed, so the home page's blocking-the-most-installs card and the platform pages' section are empty this time"
           fi
+          # Extra page, from this scan's data/coverage.json (no network): the free-threaded (3.14t) top-100 grid, like the
+          # 3.15 one below. Before the free-threaded page, which links it only if it was built: a failed build warns and
+          # the grid simply isn't published this time.
+          if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python 3.14t --page platforms/free-threaded/top-100; then
+            echo "::warning::build_top100 failed, so the free-threaded top-100 page isn't published this time"
+          fi
+          # The same for Windows on ARM (one platform, Python 3.15), before the Windows on ARM page, which links it
+          # only if it was built.
+          if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards" --python 3.15 --platform win-arm64 --page platforms/windows-arm/top-100; then
+            echo "::warning::build_top100 failed, so the Windows on ARM top-100 page isn't published this time"
+          fi
           # Extra page, from the committed data/upstream-fixes-freethreaded.json (upstream-fixes.yml refreshes it weekly;
           # this never fetches), the lab's data/builds.json and the proofs. First of the three it's linked from (the
           # Windows on ARM, history and platform pages link it only if it was built): a malformed file warns and leaves
@@ -406,10 +438,24 @@ jobs:
             echo "::warning::build_windows_arm failed, so the Windows on ARM fixes page isn't published this time"
           fi
           # Extra page, from the committed data/python-3.15-projects.json (a dated snapshot, checked by hand; this never
-          # fetches): whether the most-starred Python projects install from wheels on Python 3.15. After the share cards
-          # are installed, since it names its card only if it's in the site: a malformed file warns and leaves it out.
-          if ! python3 scripts/build_python315_page.py data/python-3.15-projects.json _site; then
+          # fetches): whether the most-starred Python projects install from wheels on Python 3.15, and a page for each
+          # project. After the share cards are installed, since each page names its card only if it's in the site: a
+          # malformed file warns and leaves them out. data/coverage.json, as the cards were drawn and installed with, for
+          # the download ranks the project cards and share links name blockers in.
+          if ! python3 scripts/build_python315_page.py data/python-3.15-projects.json _site data/coverage.json; then
             echo "::warning::build_python315_page failed, so the Python 3.15 projects page isn't published this time"
+          fi
+          # Extra page, from the committed data/python-3.16.json (the scan job's Python 3.16 pass; this never fetches):
+          # which top packages already ship Python 3.16 wheels. A malformed file warns and leaves it out.
+          if ! python3 scripts/build_python316_page.py data/python-3.16.json _site; then
+            echo "::warning::build_python316_page failed, so the Python 3.16 page isn't published this time"
+          fi
+          # Extra page, from this scan's data/coverage.json (no network): the top-100 readiness grid and the page
+          # listing the packages that aren't ready. After the share cards are installed, since the page names the
+          # grid only if it was drawn from this data and checks out: a failed build warns and the page simply isn't
+          # published this time, rather than stopping the deploy.
+          if ! python3 scripts/build_top100.py data/coverage.json _site "$RUNNER_TEMP/cards"; then
+            echo "::warning::build_top100 failed, so the top-100 page isn't published this time"
           fi
           # Extra page, from the committed data/lockdown.json (the lockdown job refreshes it nightly; this never fetches):
           # what wheelgap lockdown finds in well-known projects' uv.lock. Before the Install-time builds and platform
