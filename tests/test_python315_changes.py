@@ -163,8 +163,10 @@ class UpdateTests(unittest.TestCase):
         )
 
     def test_a_different_python_version_is_not_the_projects_change(self):
+        previous_project = project("a/b", [True, False, True])
+        previous_project["py314t"] = previous_project.pop("py315")
         previous = self.snapshot(
-            "previous.json", projects=[project("a/b", [True, False, True])], generated="2026-12-01", python="3.16"
+            "previous.json", projects=[previous_project], generated="2026-12-01", python="3.14t"
         )
         current = self.snapshot("projects.json", projects=[project("a/b", [True, True, True])])
         result = python315_changes.update(previous, current, self.changes)
