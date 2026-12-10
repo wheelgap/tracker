@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated": "2026-12-08",
+ "generated": "2026-12-09",
  "python": "3.16",
  "wheelgap": "0.19.0",
  "top": 100,
@@ -271,7 +271,7 @@
   {
    "rank": 91,
    "name": "regex",
-   "version": "2026.12.6",
+   "version": "2026.12.8",
    "results": {
     "linux-x86_64": "none",
     "linux-aarch64": "none",
@@ -335,7 +335,7 @@
   {
    "rank": 124,
    "name": "uvloop",
-   "version": "0.23.0",
+   "version": "0.24.0",
    "results": {
     "linux-x86_64": "none",
     "linux-aarch64": "none",
@@ -367,7 +367,7 @@
   {
    "rank": 139,
    "name": "hf-xet",
-   "version": "1.8.0",
+   "version": "1.8.2",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -863,7 +863,7 @@
   {
    "rank": 294,
    "name": "litellm",
-   "version": "1.112.3",
+   "version": "1.113.0",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -1023,7 +1023,7 @@
   {
    "rank": 372,
    "name": "hypothesis",
-   "version": "6.170.33",
+   "version": "6.170.35",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -1343,7 +1343,7 @@
   {
    "rank": 503,
    "name": "temporalio",
-   "version": "1.37.0",
+   "version": "1.38.0",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",

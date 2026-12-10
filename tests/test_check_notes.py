@@ -76,6 +76,20 @@ class CheckNotesTests(unittest.TestCase):
         self.write("README.md", "not toml")
         self.assertEqual(self.problems(), [])
 
+    def test_real_breaks_is_separate_from_package_notes(self):
+        (self.notes / "real-breaks").mkdir()
+        self.write("real-breaks/owner-project.md", "# CI evidence\n")
+        self.write("psycopg2.toml", note_toml())
+        self.assertEqual(self.problems(), [])
+
+        warnings = []
+        loaded = check_notes.load(self.notes, coverage(), warn=warnings.append)
+        self.assertEqual(set(loaded), {"psycopg2"})
+        self.assertEqual(warnings, [])
+
+        (self.notes / "other").mkdir()
+        self.assertTrue(any("other: not a file" in p for p in self.problems()))
+
     def test_filename_must_be_normalized(self):
         self.write("Py_Crypto.toml", note_toml())
         found = self.problems()

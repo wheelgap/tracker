@@ -8,7 +8,7 @@ This is v0 of the format, proposed in [#27](https://github.com/wheelgap/tracker/
 
 One UTF-8 TOML file per package, named for the [normalized package name](https://packaging.python.org/en/latest/specifications/name-normalization/) (lowercase, with runs of `-`, `_` and `.` replaced by a single `-`, so the name matches `^[a-z0-9]+(-[a-z0-9]+)*$`): `notes/psycopg2.toml`, `notes/mysqlclient.toml`.
 
-Each file has one or more `[[note]]` tables and nothing else at the top level. Nothing else belongs in `notes/` besides this README: the checker reports subdirectories and non-`.toml` files.
+Each file has one or more `[[note]]` tables and nothing else at the top level. CI case reports live separately under `notes/real-breaks/`. The package note checker allows that directory and this README.
 
 ```toml
 [[note]]

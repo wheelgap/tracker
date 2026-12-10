@@ -42,6 +42,12 @@ FEED_URL = f"{URL}feed.xml"
 ROOT = "../"
 TITLE = "Popular Python projects on Python 3.15"
 TARGETS = ("linux-x86_64", "macos-arm64", "win-amd64")
+PLATFORM_SEARCH_TERMS = {
+    "linux-aarch64": "aarch64 OR arm64",
+    "musl-x86_64": "musllinux OR alpine",
+    "musl-aarch64": "musllinux OR alpine",
+    "win-arm64": 'win_arm64 OR "windows arm"',
+}
 REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 SHA = re.compile(r"[0-9a-f]{40}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -122,10 +128,15 @@ def github_repo(project_urls: object, home_page: object = None) -> str | None:
     return None
 
 
-def issue_search_url(repo: str, python: str) -> str:
-    """GitHub's issue search of OWNER/NAME for open issues that mention the Python version: where a reader finds the
-    issue to +1, or GitHub's own "New issue" button. Never a prefilled new issue."""
-    return f"https://github.com/{repo}/issues?q=" + quote(f'is:issue state:open "{python}"', safe="")
+def issue_search_url(repo: str, python: str, platforms: tuple[str, ...] | list[str] = ()) -> str:
+    """Search platform terms for an older-Python platform gap, or the Python version for a new Python gap."""
+    terms = list(dict.fromkeys(
+        PLATFORM_SEARCH_TERMS[platform]
+        for platform in platforms
+        if python.removesuffix("t") != "3.15" and platform in PLATFORM_SEARCH_TERMS
+    ))
+    search = f'is:issue state:open {" OR ".join(terms)}' if terms else f'is:issue state:open "{python}"'
+    return f"https://github.com/{repo}/issues?q=" + quote(search, safe="")
 
 def _check_box(data: dict) -> str:
     """Link to the project checker with this page's Python selected."""

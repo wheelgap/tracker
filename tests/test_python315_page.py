@@ -1438,7 +1438,7 @@ def test_github_repo_reads_the_source_urls_as_the_checker_does(case):
 
 def test_the_issue_search_asks_github_for_open_issues_mentioning_the_python():
     for case in ASK_CASES["searches"]:
-        assert page_mod.issue_search_url(case["repo"], case["python"]) == case["url"]
+        assert page_mod.issue_search_url(case["repo"], case["python"], case.get("platforms", ())) == case["url"]
 
 
 def test_ask_upstream_links_the_known_issue_else_the_search_else_nothing():

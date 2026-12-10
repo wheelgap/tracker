@@ -1902,8 +1902,8 @@ test("githubRepo reads a package's source URLs as the 3.15 pages do", () => {
   assert.equal(githubRepo({ Source: 3 }), null);
 });
 
-test("issueSearchUrl asks GitHub for open issues that mention the Python, as the 3.15 pages do", () => {
-  for (const c of ASK_CASES.searches) assert.equal(issueSearchUrl(c.repo, c.python), c.url);
+test("issueSearchUrl searches by Python for a new interpreter and by platform for older-Python gaps", () => {
+  for (const c of ASK_CASES.searches) assert.equal(issueSearchUrl(c.repo, c.python, c.platforms || []), c.url);
 });
 
 test("askUpstream links the known 3.15 issue, else the repository's search, else nothing", () => {
@@ -1943,6 +1943,12 @@ test("fixLinks puts ask upstream in place of the issue tracker when the reposito
     { text: "coverage and build results", href: "../p/demo-pkg/" },
     { text: "ask upstream", href: "https://github.com/org/demo/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22", rel: "noopener nofollow" },
   ]);
+  // An older-Python gap names its affected platform; the newest Python keeps its version search.
+  const older = { ...upstream, python: "3.13" };
+  assert.equal(fixLinks({ ...row, gaps: ["3.13 linux-aarch64"] }, none, tracker, null, older)[1].href,
+    "https://github.com/org/demo/issues?q=is%3Aissue%20state%3Aopen%20aarch64%20OR%20arm64");
+  assert.equal(fixLinks({ ...row, gaps: ["3.15 linux-aarch64"] }, none, tracker, null, upstream)[1].href,
+    "https://github.com/org/demo/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22");
   // No repository known: the issue tracker, as before.
   assert.deepEqual(fixLinks(row, none, tracker, null, { python: "3.15", repos: {}, known: null })[1],
     { text: "ask the maintainers", href: "https://github.com/org/demo/issues", rel: "noopener nofollow" });

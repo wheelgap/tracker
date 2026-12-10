@@ -32,6 +32,11 @@
   ],
   "searches": [
     {"repo": "h5py/h5py", "python": "3.15", "url": "https://github.com/h5py/h5py/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22"},
-    {"repo": "a/b", "python": "3.14t", "url": "https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20%223.14t%22"}
+    {"repo": "a/b", "python": "3.14t", "url": "https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20%223.14t%22"},
+    {"repo":"a/b","python":"3.13","platforms":["linux-aarch64"],"url":"https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20aarch64%20OR%20arm64"},
+    {"repo":"a/b","python":"3.13","platforms":["musl-x86_64"],"url":"https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20musllinux%20OR%20alpine"},
+    {"repo":"a/b","python":"3.13","platforms":["musl-aarch64"],"url":"https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20musllinux%20OR%20alpine"},
+    {"repo":"a/b","python":"3.13","platforms":["win-arm64"],"url":"https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20win_arm64%20OR%20%22windows%20arm%22"},
+    {"repo":"a/b","python":"3.15","platforms":["linux-aarch64"],"url":"https://github.com/a/b/issues?q=is%3Aissue%20state%3Aopen%20%223.15%22"}
   ]
 }

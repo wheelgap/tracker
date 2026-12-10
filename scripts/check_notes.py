@@ -2,8 +2,8 @@
 
     python3 scripts/check_notes.py [notes_dir] [coverage.json]
 
-Standard library only. Exit 0 when every file in notes_dir (except README.md)
-is a valid notes/<normalized-name>.toml. Print one problem per line otherwise.
+Standard library only. Exit 0 when all package notes are valid
+notes/<normalized-name>.toml files. Print one problem per line otherwise.
 
 build_lookup.py and build_pages.py read notes through load() and current() here,
 so the site shows only notes this checker accepts.
@@ -82,7 +82,9 @@ def problems(notes_dir: Path, coverage: dict) -> list[str]:
 
     out: list[str] = []
     for path in sorted(notes_dir.iterdir()):
-        if path.name == "README.md":
+        if path.name == "README.md" or (
+            path.name == "real-breaks" and path.is_dir()
+        ):
             continue
         if not path.is_file():
             out.append(f"{path.name}: not a file (only notes/<name>.toml belong here)")
@@ -115,7 +117,9 @@ def load(notes_dir: Path, coverage: dict, warn=None) -> dict[str, list[dict]]:
     pairs = scanned_pairs(coverage)
     out: dict[str, list[dict]] = {}
     for path in sorted(notes_dir.iterdir()):
-        if path.name == "README.md":
+        if path.name == "README.md" or (
+            path.name == "real-breaks" and path.is_dir()
+        ):
             continue
         if not path.is_file():
             warn(f"skipping {path.name}: not a file (only notes/<name>.toml belong here)")

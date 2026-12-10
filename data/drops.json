@@ -3,6 +3,34 @@
  "wheelgap": "0.19.0",
  "drops": [
   {
+   "date": "2026-12-09",
+   "name": "google-re2",
+   "from": "1.1.20251105",
+   "version": "1.1.20261208",
+   "target": "3.13 macos-arm64"
+  },
+  {
+   "date": "2026-12-09",
+   "name": "google-re2",
+   "from": "1.1.20251105",
+   "version": "1.1.20261208",
+   "target": "3.13 macos-x86_64"
+  },
+  {
+   "date": "2026-12-09",
+   "name": "google-re2",
+   "from": "1.1.20251105",
+   "version": "1.1.20261208",
+   "target": "3.14 macos-arm64"
+  },
+  {
+   "date": "2026-12-09",
+   "name": "google-re2",
+   "from": "1.1.20251105",
+   "version": "1.1.20261208",
+   "target": "3.14 macos-x86_64"
+  },
+  {
    "date": "2026-11-20",
    "name": "databricks",
    "from": "0.2",
@@ -334,16 +362,31 @@
  ],
  "waiting": [
   {
-   "name": "google-re2",
-   "from": "1.1.20251105",
-   "version": "1.1.20261208",
+   "name": "glfw",
+   "from": "2.11.0",
+   "version": "2.11.1",
    "targets": [
-    "3.13 macos-arm64",
-    "3.13 macos-x86_64",
-    "3.14 macos-arm64",
-    "3.14 macos-x86_64"
+    "3.13 win-arm64",
+    "3.14 win-arm64",
+    "3.14t win-arm64",
+    "3.15 win-arm64",
+    "3.15t win-arm64"
    ],
-   "since": "2026-12-08T14:36:04+00:00"
+   "since": "2026-12-09T16:54:22+00:00"
+  },
+  {
+   "name": "tree-sitter-language-pack",
+   "from": "2.0.0",
+   "version": "2.1.0",
+   "targets": [
+    "3.13 linux-x86_64",
+    "3.13 linux-aarch64",
+    "3.14 linux-x86_64",
+    "3.14 linux-aarch64",
+    "3.15 linux-x86_64",
+    "3.15 linux-aarch64"
+   ],
+   "since": "2026-12-09T16:54:22+00:00"
   }
  ]
 }

@@ -852,10 +852,23 @@ export function githubRepo(projectUrls, homePage = null) {
   return null;
 }
 
-// GitHub's search of the repository's open issues that mention the Python: where to +1 the issue that asks, or open
-// one with GitHub's own button. Never a prefilled new issue.
-export function issueSearchUrl(repo, python) {
-  return `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue state:open "${python}"`)}`;
+const PLATFORM_SEARCH_TERMS = Object.freeze({
+  "linux-aarch64": "aarch64 OR arm64",
+  "musl-x86_64": "musllinux OR alpine",
+  "musl-aarch64": "musllinux OR alpine",
+  "win-arm64": 'win_arm64 OR "windows arm"',
+});
+
+// A platform-specific gap on an older Python: search the words maintainers use for that platform, not the Python
+// version. The newest Python (including its free-threaded build) keeps the version search.
+export function issueSearchUrl(repo, python, platforms = []) {
+  const terms = String(python).replace(/t$/, "") === NEWEST_PYTHON ? [] : [...new Set(
+    (Array.isArray(platforms) ? platforms : []).map((platform) => PLATFORM_SEARCH_TERMS[platform]).filter(Boolean),
+  )];
+  const query = terms.length
+    ? `is:issue state:open ${terms.join(" OR ")}`
+    : `is:issue state:open "${python}"`;
+  return `https://github.com/${repo}/issues?q=${encodeURIComponent(query)}`;
 }
 
 // The upstream issues the tracker already knows for Python 3.15 (data/python-3.15-upstream.json's packages, which the
@@ -874,14 +887,14 @@ export function knownUpstream(doc) {
 
 // The "ask upstream" link for a package: the known Python 3.15 issue when the tracker has one and the page shows 3.15,
 // else the search of its GitHub repository (`repos`: canonical name -> OWNER/NAME, from the worker); null without one.
-export function askUpstream(name, python, repos = null, known = null) {
+export function askUpstream(name, python, repos = null, known = null, platforms = []) {
   const key = canonicalName(name || "");
   if (!key || !python) return null;
   if (python === "3.15" && known?.[key] && KNOWN_ISSUE_URL.test(known[key])) {
     return { text: "ask upstream", href: known[key], rel: "noopener nofollow" };
   }
   const repo = repos?.[key];
-  return githubRepoName(repo) ? { text: "ask upstream", href: issueSearchUrl(repo, python), rel: "noopener nofollow" } : null;
+  return githubRepoName(repo) ? { text: "ask upstream", href: issueSearchUrl(repo, python, platforms), rel: "noopener nofollow" } : null;
 }
 
 // The links under a row's Fix text when no release fixes it (`none` or `loses`) and no gap wheel fills it: the
@@ -896,7 +909,12 @@ export function fixLinks(row, f, trackerPkg = null, gapWheels = null, upstream =
   const links = [];
   const name = canonicalName(row.name || "");
   if (trackerPkg?.ok === true && name) links.push({ text: "coverage and build results", href: `../p/${name}/` });
-  const ask = upstream ? askUpstream(row.name, upstream.python, upstream.repos, upstream.known) : null;
+  const prefix = upstream ? `${upstream.python} ` : "";
+  const platforms = prefix ? row.gaps
+    .filter((gap) => typeof gap === "string" && gap.startsWith(prefix))
+    .map((gap) => gap.slice(prefix.length).trim())
+    .filter(Boolean) : [];
+  const ask = upstream ? askUpstream(row.name, upstream.python, upstream.repos, upstream.known, platforms) : null;
   const issuesUrl = trackerPkg?.issues_url;
   if (ask) links.push(ask);
   else if (validIssuesUrl(issuesUrl)) links.push({ text: "ask the maintainers", href: issuesUrl, rel: "noopener nofollow" });
