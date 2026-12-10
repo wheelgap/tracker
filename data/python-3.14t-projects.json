@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-09",
+  "generated": "2026-12-10",
   "python": "3.14t",
   "python_released": "2025-10-07",
   "baselines": [
@@ -48,6 +48,34 @@
       }
     },
     {
+      "repo": "tensorflow/tensorflow",
+      "area": "ai",
+      "stars": 201427,
+      "sha": "d86512d9919f8c5dd797d73b3d3726983a9389cb",
+      "install": "pip install tensorflow==2.22.0",
+      "blockers": [
+        {
+          "package": "tensorflow",
+          "version": "2.22.0",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 10017672,
+      "name": "TensorFlow",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "huggingface/transformers",
       "area": "ai",
       "stars": 169689,
@@ -62,17 +90,56 @@
       }
     },
     {
+      "repo": "Graphify-Labs/graphify",
+      "area": "devtools",
+      "stars": 157712,
+      "sha": "da1245e367935c31d41d6ec99d9d9b6f6f213134",
+      "install": "pip install graphifyy==0.9.127",
+      "blockers": [
+        {
+          "package": "tree-sitter",
+          "version": "0.25.2",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 2392857,
+      "name": "graphify",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "github/spec-kit",
       "area": "devtools",
       "stars": 154114,
       "sha": "be0c8d65066b576ddf734ea7a58db0b45c0e0b0f",
       "install": "pip install . (pyproject.toml dependencies)",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "pywin32",
+          "version": "312",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "name": "spec-kit",
       "py314t": {
         "linux-x86_64": true,
         "macos-arm64": true,
-        "win-amd64": null
+        "win-amd64": false
       }
     },
     {
@@ -87,6 +154,34 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "harry0703/MoneyPrinterTurbo",
+      "area": "ai",
+      "stars": 147925,
+      "sha": "0be66770674d811ae742798444a69544a29512fb",
+      "install": "pip install mpt==1.3.11",
+      "blockers": [
+        {
+          "package": "litellm",
+          "version": "1.103.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 10789,
+      "name": "MoneyPrinterTurbo",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -109,12 +204,104 @@
       "stars": 122886,
       "sha": "30dffbb9285e7bd8d2c81698d8a4712d5953ada5",
       "install": "pip install browser-use==1.0.9",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "pywin32",
+          "version": "312",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "name": "browser-use",
       "py314t": {
         "linux-x86_64": true,
         "macos-arm64": true,
-        "win-amd64": null
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "Panniantong/Agent-Reach",
+      "area": "ai",
+      "stars": 117582,
+      "sha": "8d9ecc1f5521fe7d223cde782aaa4005695e2671",
+      "install": "pip install . (pyproject.toml dependencies)",
+      "blockers": [
+        {
+          "package": "brotli",
+          "version": "1.2.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "Agent-Reach",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "D4Vinci/Scrapling",
+      "area": "web",
+      "stars": 108270,
+      "sha": "6c61f60fc4bed0e3c673cc425bb5cd29671f39a1",
+      "install": "pip install scrapling==0.5.2",
+      "blockers": [
+        {
+          "package": "orjson",
+          "version": "3.13.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "Scrapling",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "ruvnet/RuView",
+      "area": "other",
+      "stars": 106289,
+      "sha": "ac573401e290f894bae13bf01d4b7cbda71b5995",
+      "install": "pip install ruview==2.0.0",
+      "blockers": [
+        {
+          "package": "wifi-densepose",
+          "version": "2.0.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "RuView",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -151,10 +338,48 @@
       "stars": 102300,
       "sha": "2cd632d165458b778557647ad81bd0b3ac93b68e",
       "install": "pip install pyghidra==3.2.0",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "jpype1",
+          "version": "1.8.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "name": "ghidra",
       "py314t": {
         "linux-x86_64": true,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "vllm-project/vllm",
+      "area": "ai",
+      "stars": 98321,
+      "sha": "b338d2085f78c39e0085b80daf79ba70f7021fc0",
+      "install": "pip install vllm==0.34.0",
+      "blockers": [
+        {
+          "package": "vllm",
+          "version": "0.34.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 2826432,
+      "name": "vLLM",
+      "py314t": {
+        "linux-x86_64": false,
         "macos-arm64": null,
         "win-amd64": null
       }
@@ -171,6 +396,59 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": null
+      }
+    },
+    {
+      "repo": "3b1b/manim",
+      "area": "other",
+      "stars": 97383,
+      "sha": "fafa083a4fb274bba9cabde0b6e2f50ba6da0622",
+      "install": "pip install -r requirements.txt",
+      "blockers": [
+        {
+          "package": "manimpango",
+          "version": "0.7.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "manim",
+      "py314t": {
+        "linux-x86_64": null,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "odysseus-dev/odysseus",
+      "area": "ai",
+      "stars": 96168,
+      "sha": "e3d13f40dadc60c6f717389b26ab9a6de9914919",
+      "install": "pip install -r requirements.txt",
+      "blockers": [
+        {
+          "package": "grpcio",
+          "version": "1.86.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "odysseus",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -202,6 +480,34 @@
       }
     },
     {
+      "repo": "unclecode/crawl4ai",
+      "area": "ai",
+      "stars": 88567,
+      "sha": "4e4bab5d44a7557eb403f137ec589833368a3e38",
+      "install": "pip install Crawl4AI==0.9.6",
+      "blockers": [
+        {
+          "package": "brotli",
+          "version": "1.2.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 1771664,
+      "name": "Crawl4AI",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "OpenMontageInc/OpenMontage",
       "area": "ai",
       "stars": 85885,
@@ -230,6 +536,70 @@
       }
     },
     {
+      "repo": "headroomlabs-ai/headroom",
+      "area": "ai",
+      "stars": 81619,
+      "sha": "d72e56fbbc58373058f89fd8476604e6f1baaefa",
+      "install": "pip install headroom-ai==0.45.0",
+      "blockers": [
+        {
+          "package": "headroom-ai",
+          "version": "0.45.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "headroom",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "unslothai/unsloth",
+      "area": "ai",
+      "stars": 81535,
+      "sha": "32badb7f5c14399726967eb3f0e235b73ba96b34",
+      "install": "pip install unsloth==2026.12.3",
+      "blockers": [
+        {
+          "package": "hf-transfer",
+          "version": "0.1.9",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "triton-windows",
+          "version": "3.9.0.post30",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 789911,
+      "name": "Unsloth",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "nomic-ai/gpt4all",
       "area": "ai",
       "stars": 77333,
@@ -241,6 +611,42 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "hiyouga/LlamaFactory",
+      "area": "ai",
+      "stars": 76418,
+      "sha": "c43870d3a1d9f84ee57b0855ea4b74aaf9ccf8db",
+      "install": "pip install . (pyproject.toml dependencies)",
+      "blockers": [
+        {
+          "package": "hf-transfer",
+          "version": "0.1.9",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "pandas",
+          "version": "2.3.3",
+          "fixed_in": "3.0.0",
+          "has_sdist": true,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t; a newer compatible release is verified for the affected platforms. Further blockers may remain."
+        }
+      ],
+      "name": "LlamaFactory",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -272,6 +678,33 @@
       }
     },
     {
+      "repo": "docling-project/docling",
+      "area": "ai",
+      "stars": 71528,
+      "sha": "a0bd0155522ad8d058d78a642f65b7fb4335a652",
+      "install": "pip install docling==2.156.0",
+      "blockers": [
+        {
+          "package": "docling-parse",
+          "version": "7.29.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "Docling",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "scikit-learn/scikit-learn",
       "area": "ai",
       "stars": 68500,
@@ -283,6 +716,60 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "area": "web",
+      "stars": 65801,
+      "sha": "d890731bd74d2da560df5d1e77e7004400fc1e82",
+      "install": "pip install Scrapy==2.20.0",
+      "blockers": [
+        {
+          "package": "brotli",
+          "version": "1.2.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "scrapy",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "BerriAI/litellm",
+      "area": "ai",
+      "stars": 64605,
+      "sha": "061cdc75fa9dfcb52b0aa0cc304297193543886e",
+      "install": "pip install litellm==1.112.2",
+      "blockers": [
+        {
+          "package": "litellm",
+          "version": "1.112.2",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "litellm",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -301,6 +788,68 @@
       }
     },
     {
+      "repo": "ultralytics/ultralytics",
+      "area": "ai",
+      "stars": 64035,
+      "sha": "6f937351a27034d2aba5dc1f4b7c3c63fcaffaa9",
+      "install": "pip install ultralytics==8.4.228",
+      "blockers": [
+        {
+          "package": "opencv-python",
+          "version": "5.0.0.93",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "opencv-python",
+          "version": "5.1.0.95",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "ultralytics",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "pathwaycom/pathway",
+      "area": "data",
+      "stars": 61909,
+      "sha": "e0d68622c683be228a4204b26a427bb401a4001d",
+      "install": "pip install pathway==0.33.1",
+      "blockers": [
+        {
+          "package": "pathway",
+          "version": "0.33.1",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "pathway",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": null
+      }
+    },
+    {
       "repo": "jamiepine/voicebox",
       "area": "ai",
       "stars": 61890,
@@ -315,6 +864,98 @@
       }
     },
     {
+      "repo": "crewAIInc/crewAI",
+      "area": "ai",
+      "stars": 61575,
+      "sha": "4a8b2e56c9d81348f1cfc2eea899eb3e6c079946",
+      "install": "pip install crewai==1.15.50",
+      "blockers": [
+        {
+          "package": "lancedb",
+          "version": "0.42.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 2477900,
+      "name": "crewAI",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "MemPalace/mempalace",
+      "area": "ai",
+      "stars": 60847,
+      "sha": "91093eb5bdea7a2a9a4f25a866850b6b7e5c56f2",
+      "install": "pip install mempalace==3.12.0",
+      "blockers": [
+        {
+          "package": "chromadb",
+          "version": "1.5.9",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 73542,
+      "name": "mempalace",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "ultralytics/yolov5",
+      "area": "ai",
+      "stars": 58358,
+      "sha": "748c52df5487d634347421de50517bd199d2d3ab",
+      "install": "pip install -r requirements.txt",
+      "blockers": [
+        {
+          "package": "opencv-python",
+          "version": "5.0.0.93",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "opencv-python",
+          "version": "5.1.0.95",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "yolov5",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "Textualize/rich",
       "area": "devtools",
       "stars": 58055,
@@ -326,6 +967,33 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "microsoft/VibeVoice",
+      "area": "ai",
+      "stars": 57715,
+      "sha": "16fb2cb1217c9934a886e1948ffb06120caa2df5",
+      "install": "pip install vibevoice==0.0.1",
+      "blockers": [
+        {
+          "package": "tokenizers",
+          "version": "0.21.4",
+          "fixed_in": "0.23.3",
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t; a newer compatible release is verified for the affected platforms. Further blockers may remain."
+        }
+      ],
+      "name": "VibeVoice",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -413,6 +1081,33 @@
       }
     },
     {
+      "repo": "HKUDS/nanobot",
+      "area": "ai",
+      "stars": 50585,
+      "sha": "0c027ece563d632128b524cecdbda62b8c3783a9",
+      "install": "pip install . (pyproject.toml dependencies)",
+      "blockers": [
+        {
+          "package": "rfc3161-client",
+          "version": "1.0.9",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "nanobot",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "DeusData/codebase-memory-mcp",
       "area": "devtools",
       "stars": 49693,
@@ -438,6 +1133,33 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "apache/airflow",
+      "area": "data",
+      "stars": 47853,
+      "sha": "b1c928867f0e448b94ac6b445cddcae97c570297",
+      "install": "pip install apache-airflow==3.4.0",
+      "blockers": [
+        {
+          "package": "grpcio",
+          "version": "1.86.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "airflow",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -469,6 +1191,33 @@
       }
     },
     {
+      "repo": "mitmproxy/mitmproxy",
+      "area": "devtools",
+      "stars": 47361,
+      "sha": "96f268eeb1845a5d269a2081bcfb3bef34b438ac",
+      "install": "pip install mitmproxy==12.3.1",
+      "blockers": [
+        {
+          "package": "aioquic",
+          "version": "1.2.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "mitmproxy",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "streamlit/streamlit",
       "area": "data",
       "stars": 46654,
@@ -483,6 +1232,116 @@
       }
     },
     {
+      "repo": "vnpy/vnpy",
+      "area": "data",
+      "stars": 46643,
+      "sha": "c6e231caf32b7fc97e6459817fff66458cf7e7c4",
+      "install": "pip install vnpy==4.5.0",
+      "blockers": [
+        {
+          "package": "pyside6",
+          "version": "6.8.2.1",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "vnpy",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "ccxt/ccxt",
+      "area": "data",
+      "stars": 45103,
+      "sha": "c8ac0b4547f98559a626166f50b9fe24c0e18ad9",
+      "install": "pip install ccxt==4.5.96",
+      "blockers": [
+        {
+          "package": "orjson",
+          "version": "3.13.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 2586830,
+      "name": "CCXT",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "ray-project/ray",
+      "area": "ai",
+      "stars": 44466,
+      "sha": "85a0b259cea3e7b14a1596f6c0781b0bc28154f1",
+      "install": "pip install ray==2.61.0",
+      "blockers": [
+        {
+          "package": "ray",
+          "version": "2.61.0",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 16567062,
+      "name": "Ray",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "gradio-app/gradio",
+      "area": "ai",
+      "stars": 44254,
+      "sha": "e68854a38114e6cc3b02ac8729258fddc0506681",
+      "install": "pip install gradio==6.33.0",
+      "blockers": [
+        {
+          "package": "brotli",
+          "version": "1.2.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "gradio",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "lyogavin/airllm",
       "area": "ai",
       "stars": 43994,
@@ -494,6 +1353,34 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "volcengine/OpenViking",
+      "area": "ai",
+      "stars": 43267,
+      "sha": "1ba89eaff71753cd426191c6e81bc3c2e20fd0b2",
+      "install": "pip install openviking==0.5.7",
+      "blockers": [
+        {
+          "package": "openviking",
+          "version": "0.5.7",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 422566,
+      "name": "OpenViking",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -553,6 +1440,43 @@
       }
     },
     {
+      "repo": "datalab-to/marker",
+      "area": "data",
+      "stars": 41194,
+      "sha": "c4423cee5e8c94f804845dff6669d90dc302de36",
+      "install": "pip install marker-pdf==2.2.1",
+      "blockers": [
+        {
+          "package": "opencv-python-headless",
+          "version": "5.0.0.93",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "opencv-python-headless",
+          "version": "5.1.0.95",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 83080,
+      "name": "marker",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "HKUDS/LightRAG",
       "area": "ai",
       "stars": 41049,
@@ -567,6 +1491,60 @@
       }
     },
     {
+      "repo": "VectifyAI/PageIndex",
+      "area": "ai",
+      "stars": 40886,
+      "sha": "ea518ef329bb827d3dfa14aa2be3617e10164145",
+      "install": "pip install pageindex==0.8.5",
+      "blockers": [
+        {
+          "package": "litellm",
+          "version": "1.113.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "PageIndex",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "pola-rs/polars",
+      "area": "data",
+      "stars": 40767,
+      "sha": "bb50785ef016b8eddbf5c637c9ee31761558aab8",
+      "install": "pip install polars==2.2.0",
+      "blockers": [
+        {
+          "package": "polars-runtime-32",
+          "version": "2.2.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "polars",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "searxng/searxng",
       "area": "web",
       "stars": 40245,
@@ -578,6 +1556,43 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "HKUDS/Vibe-Trading",
+      "area": "ai",
+      "stars": 39744,
+      "sha": "bd7b97d2cfba43e4675c153cef7ecc3479b5a79e",
+      "install": "pip install vibe-trading-ai==0.1.20",
+      "blockers": [
+        {
+          "package": "duckdb",
+          "version": "2.0.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "pandas",
+          "version": "2.3.3",
+          "fixed_in": "3.0.0",
+          "has_sdist": true,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t; a newer compatible release is verified for the affected platforms. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 10339,
+      "name": "Vibe-Trading",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -606,6 +1621,87 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "google/langextract",
+      "area": "ai",
+      "stars": 39495,
+      "sha": "e086340b154a7f377946f6ca1679b518a588b15a",
+      "install": "pip install langextract==1.7.2",
+      "blockers": [
+        {
+          "package": "google-crc32c",
+          "version": "1.9.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "langextract",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "stanfordnlp/dspy",
+      "area": "ai",
+      "stars": 39389,
+      "sha": "a2adec574ed812c7b4308ce21383c4f1557f1897",
+      "install": "pip install dspy==3.5.0",
+      "blockers": [
+        {
+          "package": "orjson",
+          "version": "3.13.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "dspy",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "CopilotKit/CopilotKit",
+      "area": "ai",
+      "stars": 39157,
+      "sha": "bd8b22b29fddae1132198838da577115eac9cfbc",
+      "install": "pip install copilotkit==0.1.97",
+      "blockers": [
+        {
+          "package": "orjson",
+          "version": "3.13.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "CopilotKit",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -651,6 +1747,33 @@
       }
     },
     {
+      "repo": "agentscope-ai/agentscope",
+      "area": "ai",
+      "stars": 37247,
+      "sha": "f5a5fb096b4122a00ab524ca80c0efe127d8f5c6",
+      "install": "pip install agentscope==2.0.12",
+      "blockers": [
+        {
+          "package": "tree-sitter",
+          "version": "0.27.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "agentscope",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "satwikkansal/wtfpython",
       "area": "devtools",
       "stars": 37163,
@@ -665,17 +1788,56 @@
       }
     },
     {
+      "repo": "microsoft/graphrag",
+      "area": "ai",
+      "stars": 36881,
+      "sha": "ad2c4f33cbb2c4b981bab7c0be23613c339b7d13",
+      "install": "pip install graphrag==3.3.0",
+      "blockers": [
+        {
+          "package": "litellm",
+          "version": "1.100.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 37616,
+      "name": "GraphRAG",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "jax-ml/jax",
       "area": "ai",
       "stars": 36729,
       "sha": "02af431acab82c64f9834c39b7b3d74bd5e04dbc",
       "install": "pip install jax==0.12.1",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "jaxlib",
+          "version": "0.12.1",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "name": "jax",
       "py314t": {
         "linux-x86_64": true,
         "macos-arm64": true,
-        "win-amd64": null
+        "win-amd64": false
       }
     },
     {
@@ -735,6 +1897,32 @@
       }
     },
     {
+      "repo": "ocrmypdf/OCRmyPDF",
+      "area": "data",
+      "stars": 35474,
+      "sha": "208b91959a73bb11ffd5d3203df507bb8487787a",
+      "install": "pip install ocrmypdf==17.15.1",
+      "blockers": [
+        {
+          "package": "uharfbuzz",
+          "version": "0.57.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "OCRmyPDF",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": null,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "huggingface/diffusers",
       "area": "ai",
       "stars": 35045,
@@ -763,18 +1951,56 @@
       }
     },
     {
+      "repo": "explosion/spaCy",
+      "area": "ai",
+      "stars": 34124,
+      "sha": "a83cdd39f99fc405838029e3311890c24c5cd095",
+      "install": "pip install spacy==3.8.18",
+      "blockers": [
+        {
+          "package": "spacy",
+          "version": "3.8.18",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "spaCy",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
+      }
+    },
+    {
       "repo": "nicolargo/glances",
       "area": "devtools",
       "stars": 34063,
       "sha": "53cd6d62466f99d9c178d2cab886ae51da0dd627",
       "install": "pip install Glances==5.0.0",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "windows-curses",
+          "version": "2.4.2",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "downloads_last_month": 74966,
       "name": "glances",
       "py314t": {
         "linux-x86_64": true,
         "macos-arm64": true,
-        "win-amd64": null
+        "win-amd64": false
       }
     },
     {
@@ -803,6 +2029,60 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "tirth8205/code-review-graph",
+      "area": "devtools",
+      "stars": 33058,
+      "sha": "bbdda4b9e4b4818a9f04d7ef96ac0e50da13f208",
+      "install": "pip install code-review-graph==2.4.0",
+      "blockers": [
+        {
+          "package": "tree-sitter-language-pack",
+          "version": "0.13.0",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 343703,
+      "name": "code-review-graph",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": null,
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "feder-cr/Jobs_Applier_AI_Agent",
+      "area": "ai",
+      "stars": 32756,
+      "sha": "2e7599c35bde81936ceb70ee4c2a1a18675d2006",
+      "install": "pip install . (pyproject.toml dependencies)",
+      "blockers": [
+        {
+          "package": "duckdb",
+          "version": "2.0.1",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "Jobs_Applier_AI_Agent",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -867,12 +2147,59 @@
       "stars": 31073,
       "sha": "a63c6112882b1c6d9bee9a74b057208d6dd10d92",
       "install": "pip install openai-agents==0.26.2",
-      "blockers": [],
+      "blockers": [
+        {
+          "package": "pywin32",
+          "version": "312",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
       "name": "openai-agents-python",
       "py314t": {
         "linux-x86_64": true,
         "macos-arm64": true,
-        "win-amd64": null
+        "win-amd64": false
+      }
+    },
+    {
+      "repo": "facefusion/facefusion",
+      "area": "ai",
+      "stars": 30971,
+      "sha": "decc6c9d8f8e014878624452c6e8fe208726b4ec",
+      "install": "pip install -r requirements.txt",
+      "blockers": [
+        {
+          "package": "onnxruntime",
+          "version": "1.31.0",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "opencv-python-headless",
+          "version": "5.0.0.93",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "facefusion",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -887,6 +2214,33 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "Genesis-Embodied-AI/genesis-world",
+      "area": "ai",
+      "stars": 30366,
+      "sha": "4099d24b3ca63d36dbec6f2ec5ae39f98b368132",
+      "install": "pip install . (pyproject.toml dependencies)",
+      "blockers": [
+        {
+          "package": "quadrants",
+          "version": "1.5.0",
+          "fixed_in": null,
+          "has_sdist": false,
+          "targets": [
+            "linux-x86_64",
+            "macos-arm64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "name": "genesis-world",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -915,6 +2269,43 @@
         "linux-x86_64": true,
         "macos-arm64": true,
         "win-amd64": true
+      }
+    },
+    {
+      "repo": "JaidedAI/EasyOCR",
+      "area": "ai",
+      "stars": 30199,
+      "sha": "2f77e2e8125d666af859a57d49014731ecbf40c6",
+      "install": "pip install easyocr==1.7.2",
+      "blockers": [
+        {
+          "package": "opencv-python-headless",
+          "version": "5.0.0.93",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "macos-arm64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        },
+        {
+          "package": "opencv-python-headless",
+          "version": "5.1.0.95",
+          "fixed_in": null,
+          "has_sdist": true,
+          "targets": [
+            "linux-x86_64",
+            "win-amd64"
+          ],
+          "note": "Missing wheel for this release confirmed with pip cp314t. Further blockers may remain."
+        }
+      ],
+      "downloads_last_month": 2147027,
+      "name": "EasyOCR",
+      "py314t": {
+        "linux-x86_64": false,
+        "macos-arm64": false,
+        "win-amd64": false
       }
     },
     {
@@ -1903,203 +3294,8 @@
       "why": "no_input"
     },
     {
-      "repo": "tensorflow/tensorflow",
-      "stars": 201427,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "Graphify-Labs/graphify",
-      "stars": 157712,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "harry0703/MoneyPrinterTurbo",
-      "stars": 147925,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "Panniantong/Agent-Reach",
-      "stars": 117582,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "D4Vinci/Scrapling",
-      "stars": 108270,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "ruvnet/RuView",
-      "stars": 106289,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "vllm-project/vllm",
-      "stars": 98321,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "3b1b/manim",
-      "stars": 97383,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "odysseus-dev/odysseus",
-      "stars": 96168,
-      "why": "not_wheels_before"
-    },
-    {
       "repo": "PaddlePaddle/PaddleOCR",
       "stars": 93869,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "unclecode/crawl4ai",
-      "stars": 88567,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "headroomlabs-ai/headroom",
-      "stars": 81619,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "unslothai/unsloth",
-      "stars": 81535,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "hiyouga/LlamaFactory",
-      "stars": 76418,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "docling-project/docling",
-      "stars": 71528,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "scrapy/scrapy",
-      "stars": 65801,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "BerriAI/litellm",
-      "stars": 64605,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "ultralytics/ultralytics",
-      "stars": 64035,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "pathwaycom/pathway",
-      "stars": 61909,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "crewAIInc/crewAI",
-      "stars": 61575,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "MemPalace/mempalace",
-      "stars": 60847,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "ultralytics/yolov5",
-      "stars": 58358,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "microsoft/VibeVoice",
-      "stars": 57715,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "HKUDS/nanobot",
-      "stars": 50585,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "apache/airflow",
-      "stars": 47853,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "mitmproxy/mitmproxy",
-      "stars": 47361,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "vnpy/vnpy",
-      "stars": 46643,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "ccxt/ccxt",
-      "stars": 45103,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "ray-project/ray",
-      "stars": 44466,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "gradio-app/gradio",
-      "stars": 44254,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "volcengine/OpenViking",
-      "stars": 43267,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "datalab-to/marker",
-      "stars": 41194,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "VectifyAI/PageIndex",
-      "stars": 40886,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "pola-rs/polars",
-      "stars": 40767,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "HKUDS/Vibe-Trading",
-      "stars": 39744,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "google/langextract",
-      "stars": 39495,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "stanfordnlp/dspy",
-      "stars": 39389,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "CopilotKit/CopilotKit",
-      "stars": 39157,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "agentscope-ai/agentscope",
-      "stars": 37247,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "microsoft/graphrag",
-      "stars": 36881,
       "why": "not_wheels_before"
     },
     {
@@ -2108,43 +3304,8 @@
       "why": "not_wheels_before"
     },
     {
-      "repo": "ocrmypdf/OCRmyPDF",
-      "stars": 35474,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "explosion/spaCy",
-      "stars": 34124,
-      "why": "not_wheels_before"
-    },
-    {
       "repo": "Pythagora-io/gpt-pilot",
       "stars": 33628,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "tirth8205/code-review-graph",
-      "stars": 33058,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "feder-cr/Jobs_Applier_AI_Agent",
-      "stars": 32756,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "facefusion/facefusion",
-      "stars": 30971,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "Genesis-Embodied-AI/genesis-world",
-      "stars": 30366,
-      "why": "not_wheels_before"
-    },
-    {
-      "repo": "JaidedAI/EasyOCR",
-      "stars": 30199,
       "why": "not_wheels_before"
     }
   ],

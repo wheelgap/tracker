@@ -1163,27 +1163,49 @@ def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozen
                 '</section>',
             )
 
+        content = content.replace(
+            "lists every package uv found no wheel for, each named in uv's own error and checked again with ",
+            "lists at least one missing-wheel cause per failed platform, identified from uv errors and checked again with ",
+            1,
+        )
+        content = content.replace(
+            "with no Python 3.14t wheel in any release yet.",
+            "with no verified compatible wheel in a newer stable release for all affected platforms.",
+            1,
+        )
+
         method = (
             '<section aria-labelledby="method">'
             '<h2 id="method">How this was checked</h2>'
-            '<p>This is a preliminary recheck of 115 projects from the '
-            'Python 3.15 projects snapshot, not a fresh selection of all '
-            '306 original candidates. The 91 pinned PyPI installations '
-            'and 24 repository dependency files were compared on Linux '
-            'x86_64, macOS ARM64 and Windows x86_64.</p>'
-            '<p>Wheel-only dependencies were resolved with uv using '
-            '<code>--no-build</code>. Regular CPython 3.14 was compared '
-            'with a verified free-threaded CPython 3.14t interpreter '
-            'using <code>--python</code> and '
-            '<code>--python-platform</code>. A separate pip check using '
-            '<code>--only-binary=:all: --abi cp314t</code> confirmed '
-            'the ABI distinction on grpcio 1.86.0.</p>'
-            '<p>66 projects were counted, while 49 of the rechecked '
-            'projects did not resolve from wheels on regular 3.14 '
-            'and were excluded. The 191 previously excluded candidates '
-            'were not re-evaluated. No project-level 3.14t-only blocker '
-            'was found in this sample; this is not evidence that all '
-            'popular projects support free-threaded Python.</p>'
+            '<p>This is a recheck of 115 projects from the earlier '
+            'Python 3.15 projects snapshot: 91 pinned PyPI installations '
+            'and 24 repository dependency files. The other 191 original '
+            'candidates were not re-evaluated.</p>'
+            '<p>Wheel-only dependency resolution used uv with '
+            '<code>--no-build</code> and <code>--python-platform</code> '
+            'on Linux x86_64, macOS ARM64 and Windows x86_64. '
+            'Regular CPython 3.14 and free-threaded CPython 3.14t '
+            'were selected using explicit interpreter paths. '
+            'The regular interpreter was verified as GIL-enabled '
+            'and the threaded interpreter as cp314t.</p>'
+            f'<p>{n["projects"]:,} projects resolved from wheels on '
+            'regular 3.14 on at least one target. '
+            f'{115 - n["projects"]:,} did not resolve on any regular '
+            '3.14 target and were excluded. '
+            f'{n["blocked"]:,} counted projects were blocked on 3.14t, '
+            'across '
+            f'{sum(v is False for p in data["projects"] for v in p["py314t"].values()):,} '
+            'project/platform comparisons.</p>'
+            '<p>For each blocked comparison, at least one package '
+            'reported in the uv resolver error was independently '
+            'checked with <code>pip download --no-deps '
+            '--only-binary=:all: --python-version 3.14 '
+            '--abi cp314t</code> and matching platform tags. '
+            'Newer stable wheels shown as fixes were separately '
+            'confirmed with pip. These are first-pass blockers; '
+            'further dependencies may be hidden behind them, and '
+            'an available newer wheel does not guarantee that the '
+            'entire project can resolve with its current pins.</p>'
             f'<p>Source: <a href="{ROOT}data/python-3.14t-projects.json">'
             'Python 3.14t snapshot</a>.</p>'
             '</section>'
