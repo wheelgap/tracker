@@ -409,7 +409,7 @@ def hub_line(platforms: list[str], *, builds: bool) -> str:
 
 def answer_html(
     name: str, version: str, python: str, example: str, platforms: list[str], *, builds: bool,
-    hub: list[str] | None = None,
+    hub: list[str] | None = None, no_tracked_wheel: bool = False, other_release: bool = False,
 ) -> tuple[str, str]:
     """The short answer for someone who arrived with the install's error ("Failed building wheel for NAME", or pip's
     "No matching distribution found" where there's no sdist to build): why it happens, where it does for this package
@@ -429,6 +429,13 @@ def answer_html(
             "The ways out, easiest first: use a Python and platform that has a wheel (the table); install a release "
             "that has one (the table names it where there is one); or give the build what it needs."
         )
+        if no_tracked_wheel:
+            ways = (
+                "This release has no wheel on any tracked target. Installing it from source requires a local build. "
+                "Give the build what it needs or ask the project to publish a wheel."
+            )
+            if other_release:
+                ways += " You can also install a release that has one (see the table)."
     else:
         why = (
             f"pip and uv install a prebuilt wheel when one fits your platform and Python, and build from source when "
@@ -899,7 +906,11 @@ def page(
         example_platform = next(pl for pl in PLATFORM_NAMES if (example_python, pl) in kind)
         where = [pl for pl in PLATFORM_NAMES if any(p == pl for _, p, _ in cells)]
         hub = [pl for pl in PLATFORM_NAMES if any(p == pl for _, p in kind)]
-        answer, faq = answer_html(name, version, example_python, example_platform, where, builds=builds, hub=hub)
+        answer, faq = answer_html(
+            name, version, example_python, example_platform, where, builds=builds, hub=hub,
+            no_tracked_wheel=all(status in GAP for status in package["results"]),
+            other_release=bool(way_out),
+        )
     campaign_links = []
     for status, campaign in campaigns or []:
         link = f'<a href="../../campaigns/{e(campaign["id"])}/">{e(campaign["title"])}</a>'
