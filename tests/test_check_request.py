@@ -291,11 +291,11 @@ def answer(kind):
 
 def test_gate_limits_after_an_answer_on_any_request(tmp_path, monkeypatch):
     def responses(path):
-        if path.startswith("search/"):
-            return {"total_count": 0}
-        if path.startswith(f"repos/{cr.REPO}/issues?"):
-            assert "creator=someone" in path and "labels=check-request" in path and "state=all" in path
+        if "labels=check-request" in path:
+            assert "creator=someone" in path and "state=all" in path
             return [{"number": 5}, {"number": 4}]
+        if "state=closed" in path:
+            return [{"number": 1, "pull_request": {"merged_at": None}}, {"number": 2}]
         if "/issues/4/comments" in path:
             return [answer(cr.ANSWERED)]
         return [answer(cr.FAILED), {"user": {"login": "someone"}, "body": cr.MARKER + "\n" + cr.ANSWERED}]
@@ -304,24 +304,41 @@ def test_gate_limits_after_an_answer_on_any_request(tmp_path, monkeypatch):
 
 def test_gate_doesnt_count_errors_limits_or_forged_answers(tmp_path, monkeypatch):
     def responses(path):
-        if path.startswith("search/"):
-            return {"total_count": 0}
-        if path.startswith(f"repos/{cr.REPO}/issues?"):
+        if "labels=check-request" in path:
             return [{"number": 5}]
+        if "state=closed" in path:
+            return []
         return [answer(cr.FAILED), answer(cr.LIMITED),
                 {"user": {"login": "someone"}, "body": cr.MARKER + "\n" + cr.ANSWERED}]
     assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": False}
 
 
-def test_gate_internal_needs_a_merged_pr(tmp_path, monkeypatch):
+def test_gate_internal_needs_a_merged_pr_in_an_org_repo(tmp_path, monkeypatch):
     seen = []
 
     def responses(path):
         seen.append(path)
-        return {"total_count": 1}
-    assert gate_with(tmp_path, monkeypatch, responses)["internal"] is True
-    assert "is%3Amerged" in seen[0]
-    assert gate_with(tmp_path, monkeypatch, lambda path: 1 / 0 if False else {}, "MEMBER")["internal"] is True
+        if path.startswith("repos/wheelgap/wheels/issues?"):
+            return [{"number": 3, "pull_request": {"merged_at": "2026-12-01T00:00:00Z"}}]
+        return [{"number": 1, "pull_request": {"merged_at": None}}]
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": True, "limited": False}
+    assert [p.split("/issues?")[0] for p in seen] == ["repos/wheelgap/wheelgap", "repos/wheelgap/tracker",
+                                                       "repos/wheelgap/wheels"]
+    assert all("creator=someone" in p and "state=closed" in p for p in seen)
+
+
+def test_gate_member_by_association(tmp_path, monkeypatch):
+    def responses(path):
+        raise AssertionError("no lookup needed")
+    assert gate_with(tmp_path, monkeypatch, responses, "MEMBER")["internal"] is True
+
+
+def test_gate_closed_unmerged_prs_dont_make_internal(tmp_path, monkeypatch):
+    def responses(path):
+        if "labels=check-request" in path:
+            return []
+        return [{"number": 1, "pull_request": {"merged_at": None}}]
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": False}
 
 
 def test_gate_fails_open(tmp_path, monkeypatch):
@@ -369,9 +386,19 @@ def test_uv_export_project_line_is_dropped():
 
 def test_gate_still_limits_when_the_internal_check_fails(tmp_path, monkeypatch):
     def responses(path):
-        if path.startswith("search/"):
-            raise OSError("HTTP Error 422: users cannot be searched")
-        if path.startswith(f"repos/{cr.REPO}/issues?"):
+        if "state=closed" in path:
+            raise OSError("HTTP Error 403: rate limited")
+        if "labels=check-request" in path:
             return [{"number": 4}]
         return [answer(cr.ANSWERED)]
     assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": True}
+
+
+def test_gate_one_failing_repo_doesnt_skip_the_others(tmp_path, monkeypatch):
+    def responses(path):
+        if path.startswith("repos/wheelgap/wheelgap/issues?"):
+            raise OSError("HTTP Error 502")
+        if path.startswith("repos/wheelgap/tracker/issues?") and "state=closed" in path:
+            return [{"number": 3, "pull_request": {"merged_at": "2026-12-01T00:00:00Z"}}]
+        return []
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": True, "limited": False}
