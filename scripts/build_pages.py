@@ -409,7 +409,8 @@ def hub_line(platforms: list[str], *, builds: bool) -> str:
 
 def answer_html(
     name: str, version: str, python: str, example: str, platforms: list[str], *, builds: bool,
-    hub: list[str] | None = None,
+    hub: list[str] | None = None, sdist_only: bool = False, older_release: bool = False,
+    issues_url: str | None = None,
 ) -> tuple[str, str]:
     """The short answer for someone who arrived with the install's error ("Failed building wheel for NAME", or pip's
     "No matching distribution found" where there's no sdist to build): why it happens, where it does for this package
@@ -425,9 +426,26 @@ def answer_html(
             f"links against, and stops with &quot;Failed building wheel for {e(name)}&quot; when they're missing. {e(name)} "
             f"{e(version)} builds from source or can't install on: {e(where)} (the table shows which Python)."
         )
-        ways = (
-            "The ways out, easiest first: use a Python and platform that has a wheel (the table); install a release "
-            "that has one (the table names it where there is one); or give the build what it needs."
+        if sdist_only:
+            # No wheel on any target in the table: another Python or platform cannot help, so do not advise one.
+            why += (
+                f" {e(name)} {e(version)} publishes only its source, so every install on every Python "
+                "builds it."
+            )
+            ask = (
+                f' (<a href="{e(issues_url)}">its issue tracker</a>)'
+                if issues_url and valid_issues_url(issues_url) else ""
+            )
+            ways = (
+                "The ways out: give the build what it needs (a compiler and the libraries it links against), "
+                f"or ask the project for a wheel{ask}."
+            )
+            if older_release:
+                ways = ways[:-1] + "; or install a release that has one (the table names it where there is one)."
+        else:
+            ways = (
+                "The ways out, easiest first: use a Python and platform that has a wheel (the table); install a release "
+                "that has one (the table names it where there is one); or give the build what it needs."
         )
     else:
         why = (
@@ -899,7 +917,12 @@ def page(
         example_platform = next(pl for pl in PLATFORM_NAMES if (example_python, pl) in kind)
         where = [pl for pl in PLATFORM_NAMES if any(p == pl for _, p, _ in cells)]
         hub = [pl for pl in PLATFORM_NAMES if any(p == pl for _, p in kind)]
-        answer, faq = answer_html(name, version, example_python, example_platform, where, builds=builds, hub=hub)
+        sdist_only = builds and all(r == "source" for r in package["results"])
+        older_release = any(hint["kind"] == "older" for hint in way_out.values())
+        answer, faq = answer_html(
+            name, version, example_python, example_platform, where, builds=builds, hub=hub,
+            sdist_only=sdist_only, older_release=older_release, issues_url=package.get("issues_url"),
+        )
     campaign_links = []
     for status, campaign in campaigns or []:
         link = f'<a href="../../campaigns/{e(campaign["id"])}/">{e(campaign["title"])}</a>'
