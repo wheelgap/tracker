@@ -5,9 +5,10 @@ name: Check request
 # with the gaps and the fix for each.
 #
 # The issue is anyone's, so its text is only ever data: it reaches the script through the event file, never through
-# an expression in a run: line. The check job has a read-only token (which wheelgap isn't given) and only reads
-# dependency files through GitHub's API or the pasted text: nothing from the project is installed or run. The reply
-# job, the only one that can write to issues, runs our script on the check job's JSON and nothing else.
+# an expression in a run: line. In the check job, only the gate step has the read-only token, and it reads nothing
+# from the issue's text; the step that runs wheelgap has no token at all, and wheelgap only reads dependency files
+# through GitHub's API or the pasted text: nothing from the project is installed or run. The reply job, the only one
+# that can write to issues, runs our script on the check job's JSON, for the event's issue only.
 
 on:
   issues:
@@ -15,8 +16,9 @@ on:
 
 permissions: {}
 
+# One run at a time per person, so a second request sees the first one's answer when it counts the day's limit.
 concurrency:
-  group: check-request-${{ github.event.issue.number }}
+  group: check-request-${{ github.event.issue.user.id }}
   cancel-in-progress: false
 
 jobs:
@@ -36,10 +38,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - name: Run wheelgap on the request
+      - name: Internal, or over the day's limit?
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_request.py check "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/reply.json"
+        run: python3 scripts/check_request.py gate "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/gate.json"
+      - name: Run wheelgap on the request
+        # No token in this step.
+        run: python3 scripts/check_request.py check "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/gate.json" "$RUNNER_TEMP/reply.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reply
@@ -65,4 +70,5 @@ jobs:
       - name: Post the reply
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: python3 scripts/check_request.py reply "$RUNNER_TEMP/reply/reply.json"

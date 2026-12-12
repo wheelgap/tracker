@@ -1,20 +1,24 @@
 """Answer a "Check my project" issue (tracker#370): run wheelgap on what it gives and write the reply.
 
-    python3 scripts/check_request.py check EVENT.json OUT.json   # in the read-only job
-    python3 scripts/check_request.py reply OUT.json              # in the job that may comment
+    python3 scripts/check_request.py gate EVENT.json GATE.json         # with the read-only token
+    python3 scripts/check_request.py check EVENT.json GATE.json OUT.json  # with no token at all
+    python3 scripts/check_request.py reply OUT.json                    # with issues: write
 
 Standard library only. The issue comes from anyone, so everything in it is untrusted data:
 
+- `gate` (the only step with a token, read-only) works out whether the person is internal (owner, member,
+  collaborator, or the author of a merged pull request in the wheelgap organization) and whether they already had a
+  request answered in the last 24 hours. It reads nothing from the issue's text.
 - `check` parses the form, checks each field against a strict pattern, and runs wheelgap on one of a public
   GitHub repository (`gh:OWNER/NAME[@REF]`, which reads only its dependency files through GitHub's API), pasted
-  requirements (option lines and file: URLs refused) or a pasted install log (`--from-log`). Nothing from the
-  project is installed or run, and wheelgap never runs as a shell command line: its arguments are a list. The job
-  has a read-only token, which wheelgap isn't given. It writes OUT.json: the comment and the labels to add.
-- `reply` reads OUT.json and posts it, with the job's `issues: write` token. It runs only this file.
+  requirements (only `name[extras] specifier ; marker` lines, rebuilt from those alone) or a pasted install log
+  (`--from-log`). Nothing from the project is installed or run, wheelgap never runs as a shell command line (its
+  arguments are a list), and the step has no token for anything to read. It writes OUT.json: the comment and labels.
+- `reply` reads OUT.json and posts it, with the job's `issues: write` token, on the event's issue only.
 
-Requests are limited to one per person a day (a second one gets a short reply saying when it can run), and
-requests from people who have a pull request in the wheelgap organization get the `internal` label, so the count of
-outside requests stays honest.
+One answered request per person a day: an answer posted on any of their requests in the last 24 hours counts,
+whether that issue was opened or reopened, and a request that ended in an error doesn't. Internal requests get the
+`internal` label, so the count of outside requests stays honest, and aren't limited.
 """
 
 from __future__ import annotations
@@ -34,6 +38,9 @@ REPO = "wheelgap/tracker"
 LABEL = "check-request"
 INTERNAL = "internal"
 MARKER = "<!-- wheelgap-check-request v1 -->"
+# The second line of a reply: what kind it is. Only an answer counts toward the day's limit.
+ANSWERED, FAILED, LIMITED = "<!-- answered -->", "<!-- error -->", "<!-- limit -->"
+BOT = "github-actions[bot]"
 # The wheelgap the board runs: main at a commit, since gh: and slow-install --from-log came after 0.19.0. Bump it
 # to a release (`wheelgap==X`) once one has both.
 WHEELGAP_COMMIT = "5db5a30ca92ef72a90fbef58d427e63a3d10914b"
@@ -45,7 +52,7 @@ DEFAULT_PYTHON = "3.15"
 DEFAULT_TARGETS = ("linux-x86_64", "linux-aarch64", "musl-x86_64", "win-amd64")
 MAX_TARGETS = 8
 MAX_PASTE = 60_000  # characters; an issue body holds 65,536
-MAX_COMMENT = 60_000
+MAX_BODY = 50_000  # wheelgap's answer in a comment; the rest stays well under GitHub's 65,536
 TIMEOUT = 300  # seconds for one wheelgap run
 
 # The form's field labels, as .github/ISSUE_TEMPLATE/check-my-project.yml has them.
@@ -66,11 +73,23 @@ GITHUB_URL_RE = re.compile(
 PYTHON_RE = re.compile(r"3\.\d{1,2}t?")
 TARGET_RE = re.compile(r"[a-z0-9_]+(?:[-/][a-z0-9_]+){0,3}")
 MENTION_RE = re.compile(r"@(?=[A-Za-z0-9])")
+# owner/repo#123, which would put a "mentioned this" line on another project's issue.
+XREF_RE = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?=\d)")
 ZWSP = chr(0x200B)
-# A line of pasted requirements that would make wheelgap read another file or reach another host.
-REFUSED_LINE_RE = re.compile(r"^\s*-|file:|://", re.IGNORECASE)
-# pip-compile's hash options, which are fine: taken out before the check above.
+# One requirement line the board reads: a name, optional extras, an optional version specifier, an optional marker.
+# Anything else (options such as -r or --index-url, URLs, paths) is refused, and the file wheelgap reads is rebuilt
+# from the accepted lines alone.
+REQUIREMENT_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,200}[A-Za-z0-9])?"
+    r"(?:\[[A-Za-z0-9._, -]{0,200}\])?"
+    r"(?:\s*(?:===|==|!=|~=|<=|>=|<|>)\s*[A-Za-z0-9.*+!_-]{1,100}"
+    r"(?:\s*,\s*(?:===|==|!=|~=|<=|>=|<|>)\s*[A-Za-z0-9.*+!_-]{1,100}){0,10})?"
+    r"(?:\s*;\s*[A-Za-z0-9_.'\" <>=!~(),-]{1,300})?"
+)
+# pip-compile's hash options, which are fine: taken out before the check.
 HASH_RE = re.compile(r"\s*--hash[= ]sha(?:256|384|512):[0-9a-f]+")
+# Characters that str.splitlines() (and so wheelgap) treats as line breaks, or that hide what a line says.
+HIDDEN_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 
 
 class RequestError(Exception):
@@ -157,19 +176,27 @@ def parse_targets(text: str | None) -> list[str]:
 
 
 def check_requirements(text: str) -> str:
+    """The pasted requirements, rebuilt from their requirement lines alone. RequestError for anything else."""
     if len(text) > MAX_PASTE:
         raise RequestError(f"The pasted requirements are longer than {MAX_PASTE:,} characters.")
-    bad = []
-    for line in text.split("\n"):
-        line = HASH_RE.sub("", line.split(" #", 1)[0])
-        if line.strip() not in ("", "\\") and not line.lstrip().startswith("#") and REFUSED_LINE_RE.search(line):
-            bad.append(line)
-    if bad:
-        raise RequestError(
-            "The pasted requirements have option lines or URLs (`-r`, `--index-url`, `pkg @ https://…`), which the "
-            "board doesn't read. Paste only `name==version` lines, or give the repository instead."
-        )
-    return text + "\n"
+    if HIDDEN_RE.search(text):
+        raise RequestError("The pasted requirements have control characters in them. Paste plain `name==version` "
+                           "lines.")
+    kept = []
+    for raw in text.split("\n"):
+        line = HASH_RE.sub("", raw.split("#", 1)[0]).strip().rstrip("\\").strip()
+        if not line:
+            continue
+        if not REQUIREMENT_RE.fullmatch(line):
+            raise RequestError(
+                "The board reads only requirement lines like `name==version` (extras, version ranges, markers and "
+                "pip-compile's hashes are fine). Options such as `-r` or `--index-url`, URLs and paths aren't read: "
+                "give the repository instead."
+            )
+        kept.append(line)
+    if not kept:
+        raise RequestError("The pasted requirements have no requirement lines.")
+    return "\n".join(kept) + "\n"
 
 
 def plan(fields: dict[str, str]) -> dict:
@@ -209,6 +236,8 @@ def run_wheelgap(p: dict, wheelgap: list[str]) -> tuple[int, str, str]:
             path = Path(tmp) / ("requirements.txt" if p["kind"] == "requirements" else "install.log")
             path.write_text(p["value"], encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "UV_CACHE_DIR", "TMPDIR")}
+        if "GH_TOKEN" in os.environ or "GITHUB_TOKEN" in os.environ:
+            raise SystemExit("check must run without a token")
         env["NO_COLOR"] = "1"
         try:
             r = subprocess.run(
@@ -239,8 +268,24 @@ def quiet_mentions(text: str) -> str:
             out.append(line)
             continue
         pieces = line.split("`")
-        out.append("`".join(MENTION_RE.sub("@" + ZWSP, x) if i % 2 == 0 else x for i, x in enumerate(pieces)))
+        out.append("`".join(_quiet(x) if i % 2 == 0 else x for i, x in enumerate(pieces)))
     return "\n".join(out)
+
+
+def _quiet(text: str) -> str:
+    return XREF_RE.sub(lambda m: m.group(1) + "#" + ZWSP, MENTION_RE.sub("@" + ZWSP, text))
+
+
+def _cut(body: str, limit: int) -> str:
+    """At most `limit` characters of Markdown, cut at a line, with any code block or <details> it leaves open
+    closed, so the rest of the comment still renders."""
+    if len(body) <= limit:
+        return body
+    body = body[:limit].rsplit("\n", 1)[0]
+    if sum(1 for line in body.split("\n") if line.lstrip().startswith("```")) % 2:
+        body += "\n```"
+    body += "\n</details>" * max(0, body.count("<details") - body.count("</details>"))
+    return body + "\n\n(cut short: the full answer is too long for a comment)"
 
 
 def _code(text: str) -> str:
@@ -254,7 +299,8 @@ def wheelgap_notes(err: str) -> str:
     items = []
     for line in err.split("\n"):
         for prefix in ("wheelgap: note: ", "wheelgap: warning: "):
-            if line.startswith(prefix):
+            # A note that suggests a flag or another wheelgap command is advice the reader can't pass to the board.
+            if line.startswith(prefix) and " --" not in line and "`wheelgap " not in line:
                 items.append("- " + line[len(prefix):].strip()[:600])
     text = "\n".join(items[:20])
     return text[:4000]
@@ -301,11 +347,9 @@ FOOTER = (
 
 def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
     """The comment for a finished wheelgap run."""
-    parts = [MARKER]
     if code in (0, 1) and out.strip():
-        body = out.strip()
-        if len(body) > MAX_COMMENT:
-            body = body[:MAX_COMMENT].rsplit("\n", 1)[0] + "\n\n(cut short: the full answer is too long for a comment)"
+        parts = [MARKER + "\n" + ANSWERED]
+        body = _cut(out.strip(), MAX_BODY)
         parts.append(f"I checked {describe(p)}.")
         parts.append(body)
         notes = wheelgap_notes(err)
@@ -317,6 +361,7 @@ def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
                          "would build from source:\n\n" + snippet)
         parts.append(f"To run the same check yourself:\n\n```\n{run_yourself(p)}\n```")
     else:
+        parts = [MARKER + "\n" + FAILED]
         lines = [line for line in err.strip().split("\n") if line.startswith("wheelgap: error")] or \
             err.strip().split("\n")[-5:]
         message = "\n".join(lines)[-3000:] or f"wheelgap stopped with exit code {code} and no message."
@@ -326,22 +371,22 @@ def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
             parts.append("It reads the install's own lines: pip's or uv's output from the `pip install` or "
                          "`uv sync` step, including where it built packages and the line saying it finished. A log "
                          "longer than an issue allows can be cut down to that step.")
-        parts.append("If that's a problem with the request, open a new one with it fixed. If it looks like a wheelgap "
-                     "bug, reply here.")
+        parts.append("If that's a problem with the request, open a new one with it fixed (a request that ends in an "
+                     "error doesn't count toward the day's limit). If it looks like a wheelgap bug, reply here.")
     parts.append(FOOTER)
     return quiet_mentions("\n\n".join(parts))
 
 
 def reply_for_error(message: str) -> str:
-    return quiet_mentions("\n\n".join([MARKER, f"I couldn't run this check: {message}",
+    return quiet_mentions("\n\n".join([MARKER + "\n" + FAILED, f"I couldn't run this check: {message}",
                                        "Open a new request with that fixed and it runs again.", FOOTER]))
 
 
 def reply_for_limit() -> str:
     return "\n\n".join([
-        MARKER,
-        "There's a limit of one check request per person a day, and you've opened one in the last 24 hours. "
-        "Close and reopen this issue tomorrow and it runs then.",
+        MARKER + "\n" + LIMITED,
+        "There's a limit of one answered check request per person a day, and one of yours was answered in the last "
+        "24 hours. Close and reopen this issue tomorrow and it runs then.",
         FOOTER,
     ])
 
@@ -365,32 +410,54 @@ def _search_count(query: str, token: str) -> int:
     return int(_api("search/issues?" + urllib.parse.urlencode({"q": query, "per_page": 1}), token)["total_count"])
 
 
-def over_limit(login: str, number: int, created: dt.datetime, token: str) -> bool:
-    """Whether this person opened another check request in the 24 hours before this one."""
-    since = (created - dt.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    q = f"repo:{REPO} is:issue label:{LABEL} author:{login} created:>={since}"
-    found = _api("search/issues?" + urllib.parse.urlencode({"q": q, "per_page": 20}), token)["items"]
-    return any(i["number"] != number and i["created_at"] <= created.strftime("%Y-%m-%dT%H:%M:%SZ") for i in found)
+def _iso(t: dt.datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def answered_since(login: str, since: dt.datetime, token: str) -> int:
+    """How many of this person's requests the board answered after `since`. Lists their issues (not search, whose
+    index lags) and counts the bot's answers on each, so a reopened issue's earlier answer counts too."""
+    q = urllib.parse.urlencode({"creator": login, "labels": LABEL, "state": "all", "since": _iso(since),
+                                "per_page": 30})
+    count = 0
+    for issue in _api(f"repos/{REPO}/issues?{q}", token):
+        cq = urllib.parse.urlencode({"since": _iso(since), "per_page": 100})
+        for c in _api(f"repos/{REPO}/issues/{int(issue['number'])}/comments?{cq}", token):
+            body = c.get("body") or ""
+            if (c.get("user") or {}).get("login") == BOT and body.startswith(MARKER + "\n" + ANSWERED):
+                count += 1
+    return count
 
 
 def is_internal(login: str, association: str, token: str) -> bool:
     if association in ("OWNER", "MEMBER", "COLLABORATOR"):
         return True
-    return _search_count(f"org:wheelgap is:pr author:{login}", token) > 0
+    return _search_count(f"org:wheelgap is:pr is:merged author:{login}", token) > 0
 
 
-def check(event_path: str, out_path: str, wheelgap: list[str] | None = None) -> int:
-    event = json.loads(Path(event_path).read_text(encoding="utf-8"))
-    issue = event["issue"]
+def gate(event_path: str, gate_path: str, now: dt.datetime | None = None) -> int:
+    """Write {"internal", "limited"} for the event's issue. Fails open (not internal, not limited) if GitHub's
+    API refuses, so a request still gets an answer."""
+    issue = json.loads(Path(event_path).read_text(encoding="utf-8"))["issue"]
     login = issue["user"]["login"]
-    token = os.environ.get("GH_TOKEN", "")
-    labels = []
-    if token and is_internal(login, issue.get("author_association", ""), token):
-        labels.append(INTERNAL)
-    created = dt.datetime.now(dt.timezone.utc)
-    if event.get("action") == "opened":
-        created = dt.datetime.strptime(issue["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-    if token and INTERNAL not in labels and over_limit(login, issue["number"], created, token):
+    token = os.environ["GH_TOKEN"]
+    now = now or dt.datetime.now(dt.timezone.utc)
+    internal = limited = False
+    try:
+        internal = is_internal(login, issue.get("author_association", ""), token)
+        if not internal:
+            limited = answered_since(login, now - dt.timedelta(hours=24), token) > 0
+    except (OSError, ValueError, KeyError) as e:  # urllib's errors are OSErrors
+        print(f"check_request: gate: {e}", file=sys.stderr)
+    Path(gate_path).write_text(json.dumps({"internal": internal, "limited": limited}), encoding="utf-8")
+    return 0
+
+
+def check(event_path: str, gate_path: str, out_path: str, wheelgap: list[str] | None = None) -> int:
+    issue = json.loads(Path(event_path).read_text(encoding="utf-8"))["issue"]
+    g = json.loads(Path(gate_path).read_text(encoding="utf-8")) if gate_path else {}
+    labels = [INTERNAL] if g.get("internal") is True else []
+    if g.get("limited") is True:
         comment = reply_for_limit()
     else:
         try:
@@ -408,11 +475,15 @@ def check(event_path: str, out_path: str, wheelgap: list[str] | None = None) -> 
 def reply(out_path: str) -> int:
     data = json.loads(Path(out_path).read_text(encoding="utf-8"))
     number = int(data["issue"])
+    if number != int(os.environ["ISSUE_NUMBER"]):
+        raise SystemExit("refusing a reply for another issue")
     comment = str(data["comment"])
     if not comment.startswith(MARKER):
         raise SystemExit("refusing a comment without the board's marker")
     token = os.environ["GH_TOKEN"]
-    _api(f"repos/{REPO}/issues/{number}/comments", token, "POST", {"body": comment[:65_000]})
+    if len(comment) > 65_000:
+        raise SystemExit("refusing a comment longer than GitHub allows")
+    _api(f"repos/{REPO}/issues/{number}/comments", token, "POST", {"body": comment})
     labels = [label for label in data.get("labels", []) if label == INTERNAL]
     if labels:
         _api(f"repos/{REPO}/issues/{number}/labels", token, "POST", {"labels": labels})
@@ -420,8 +491,10 @@ def reply(out_path: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 3 and argv[0] == "check":
-        return check(argv[1], argv[2])
+    if len(argv) == 3 and argv[0] == "gate":
+        return gate(argv[1], argv[2])
+    if len(argv) == 4 and argv[0] == "check":
+        return check(argv[1], argv[2], argv[3])
     if len(argv) == 2 and argv[0] == "reply":
         return reply(argv[1])
     print(__doc__, file=sys.stderr)

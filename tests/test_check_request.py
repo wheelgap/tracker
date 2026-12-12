@@ -83,11 +83,20 @@ def test_targets_and_python():
             cr.parse_targets(bad)
 
 
-def test_requirements_refuses_options_and_urls():
-    for bad in ("-r /etc/passwd", "--index-url https://evil.example/simple", "x @ https://e.example/x.whl",
-                "x @ file:///etc/passwd", "  -e ."):
-        with pytest.raises(cr.RequestError):
-            cr.check_requirements(f"requests==2.32.3\n{bad}")
+@pytest.mark.parametrize("bad", [
+    "-r /etc/passwd", "--index-url https://evil.example/simple", "x @ https://e.example/x.whl",
+    "x @ file:///etc/passwd", "  -e .", "./local/path", "/etc/passwd", "x==1 -r /etc/passwd",
+])
+def test_requirements_refuses_options_urls_and_paths(bad):
+    with pytest.raises(cr.RequestError):
+        cr.check_requirements(f"requests==2.32.3\n{bad}")
+
+
+@pytest.mark.parametrize("sep", ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\ufeff", "\x00"])
+def test_requirements_refuses_hidden_line_breaks(sep):
+    # str.splitlines() (and so wheelgap) starts a new line at each of these: "-r" must not get through behind one.
+    with pytest.raises(cr.RequestError, match="control characters"):
+        cr.check_requirements(f"requests==2.32.3{sep}-r /etc/passwd")
 
 
 def test_requirements_allows_pip_compile_output():
@@ -100,7 +109,12 @@ def test_requirements_allows_pip_compile_output():
             # via -r requirements.in
         requests==2.32.3  # see https://example.com
     """)
-    assert cr.check_requirements(text) == text + "\n"
+    assert cr.check_requirements(text) == "crcmod==1.7\nrequests==2.32.3\n"
+
+
+def test_requirements_keeps_extras_ranges_and_markers():
+    text = 'uvicorn[standard]>=0.30,<1\nnumpy ; python_version >= "3.11"\nflask'
+    assert cr.check_requirements(text) == 'uvicorn[standard]>=0.30,<1\nnumpy ; python_version >= "3.11"\nflask\n'
 
 
 def test_plan_needs_exactly_one_input():
@@ -120,9 +134,11 @@ def test_wheelgap_args_for_pastes(tmp_path):
 
 
 def test_quiet_mentions_skips_code():
-    text = "Hi @someone and @org/team\n`gh:psf/requests@main`\n```\nuvx wheelgap gh:a/b@main\n```\nmail me@x"
+    text = ("Hi @someone and @org/team, see psf/requests#123\n`gh:psf/requests@main`\n```\nuvx wheelgap gh:a/b@main"
+            "\n```\nmail me@x")
     out = cr.quiet_mentions(text)
     assert f"@{ZWSP}someone" in out and f"@{ZWSP}org/team" in out and f"me@{ZWSP}x" in out
+    assert f"psf/requests#{ZWSP}123" in out
     assert "`gh:psf/requests@main`" in out
     assert "uvx wheelgap gh:a/b@main" in out
 
@@ -141,7 +157,7 @@ MARKDOWN = textwrap.dedent("""\
 def test_reply_with_gaps_has_the_answer_a_ci_step_and_the_command():
     p = cr.plan(cr.parse_form(form(repo="psf/requests@main")))
     comment = cr.reply_for_result(p, 1, MARKDOWN, "wheelgap: note: x")
-    assert comment.startswith(cr.MARKER)
+    assert comment.startswith(cr.MARKER + "\n" + cr.ANSWERED)
     assert "I checked `psf/requests@main` on Python 3.15 for linux-x86_64, win-amd64." in comment
     assert "| crcmod | 1.7 | ● source |" in comment
     assert "args: uv.lock -p 3.15 -t linux-x86_64,win-amd64" in comment
@@ -164,6 +180,7 @@ def test_no_ci_step_for_lockfiles_the_action_refuses(source):
 def test_reply_for_a_failed_run_quotes_the_error_in_code():
     p = cr.plan(cr.parse_form(form(repo="nobody/none")))
     comment = cr.reply_for_result(p, 2, "", "wheelgap: note: a\nwheelgap: error: nobody/none isn't public @x #1")
+    assert comment.startswith(cr.MARKER + "\n" + cr.FAILED)
     assert "I couldn't check `nobody/none`" in comment
     assert "```text\nwheelgap: error: nobody/none isn't public @x #1\n```" in comment
 
@@ -172,6 +189,13 @@ def test_reply_is_cut_short_when_too_long():
     p = cr.plan(cr.parse_form(form(repo="a/b")))
     comment = cr.reply_for_result(p, 1, MARKDOWN + "| x | 1 | ● source |\n" * 5000, "")
     assert len(comment) < 65_000 and "cut short" in comment
+
+
+def test_cut_closes_what_it_leaves_open():
+    body = "intro\n<details><summary>Why</summary>\n\n```\n" + "line\n" * 1000 + "```\n</details>\nend"
+    out = cr._cut(body, 500)
+    assert out.count("```") == 2 and out.count("<details") == out.count("</details>") == 1
+    assert out.endswith("(cut short: the full answer is too long for a comment)")
 
 
 def test_check_end_to_end_with_a_stand_in_wheelgap(tmp_path, monkeypatch):
@@ -191,7 +215,7 @@ def test_check_end_to_end_with_a_stand_in_wheelgap(tmp_path, monkeypatch):
         "number": 7, "user": {"login": "someone"}, "author_association": "NONE",
         "created_at": "2026-12-12T18:00:00Z", "body": form(requirements="crcmod==1.7")}}))
     out = tmp_path / "out.json"
-    assert cr.check(str(event), str(out), wheelgap=[sys.executable, str(fake)]) == 0
+    assert cr.check(str(event), "", str(out), wheelgap=[sys.executable, str(fake)]) == 0
     data = json.loads(out.read_text())
     assert data["issue"] == 7 and data["labels"] == []
     assert "-p 3.15 -t linux-x86_64,win-amd64 --markdown --fix" in data["comment"]
@@ -204,26 +228,117 @@ def test_check_replies_to_a_bad_form(tmp_path, monkeypatch):
     event.write_text(json.dumps({"action": "opened", "issue": {
         "number": 8, "user": {"login": "x"}, "created_at": "2026-12-12T18:00:00Z", "body": form(python="2.7")}}))
     out = tmp_path / "out.json"
-    cr.check(str(event), str(out), wheelgap=["false"])
+    cr.check(str(event), "", str(out), wheelgap=["false"])
     assert "Give a GitHub repository" in json.loads(out.read_text())["comment"]
 
 
 def test_reply_refuses_a_comment_without_the_marker(tmp_path, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setenv("ISSUE_NUMBER", "1")
     out = tmp_path / "out.json"
     out.write_text(json.dumps({"issue": 1, "comment": "hello", "labels": []}))
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="marker"):
         cr.reply(str(out))
+
+
+def test_reply_refuses_another_issue(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setenv("ISSUE_NUMBER", "2")
+    out = tmp_path / "out.json"
+    out.write_text(json.dumps({"issue": 1, "comment": cr.MARKER + "\nhi", "labels": []}))
+    with pytest.raises(SystemExit, match="another issue"):
+        cr.reply(str(out))
+
+
+def test_check_refuses_to_run_with_a_token(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "x")
+    p = cr.plan(cr.parse_form(form(repo="a/b")))
+    with pytest.raises(SystemExit, match="without a token"):
+        cr.run_wheelgap(p, ["true"])
+
+
+def test_check_follows_the_gate(tmp_path, monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"action": "reopened", "issue": {
+        "number": 9, "user": {"login": "x"}, "created_at": "2026-12-12T18:00:00Z", "body": form(repo="a/b")}}))
+    g = tmp_path / "gate.json"
+    out = tmp_path / "out.json"
+    g.write_text(json.dumps({"internal": False, "limited": True}))
+    cr.check(str(event), str(g), str(out), wheelgap=["false"])
+    data = json.loads(out.read_text())
+    assert data["comment"].startswith(cr.MARKER + "\n" + cr.LIMITED) and data["labels"] == []
+    g.write_text(json.dumps({"internal": True, "limited": False}))
+    cr.check(str(event), str(g), str(out), wheelgap=["false"])
+    assert json.loads(out.read_text())["labels"] == ["internal"]
+
+
+def gate_with(tmp_path, monkeypatch, responses, association="NONE"):
+    """Run gate() with _api answering from `responses` (a function of the path)."""
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setattr(cr, "_api", lambda path, token, *a, **k: responses(path))
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"issue": {"number": 5, "user": {"login": "someone"},
+                                           "author_association": association}}))
+    out = tmp_path / "gate.json"
+    cr.gate(str(event), str(out))
+    return json.loads(out.read_text())
+
+
+def answer(kind):
+    return {"user": {"login": cr.BOT}, "body": cr.MARKER + "\n" + kind + "\n\nI checked ..."}
+
+
+def test_gate_limits_after_an_answer_on_any_request(tmp_path, monkeypatch):
+    def responses(path):
+        if path.startswith("search/"):
+            return {"total_count": 0}
+        if path.startswith(f"repos/{cr.REPO}/issues?"):
+            assert "creator=someone" in path and "labels=check-request" in path and "state=all" in path
+            return [{"number": 5}, {"number": 4}]
+        if "/issues/4/comments" in path:
+            return [answer(cr.ANSWERED)]
+        return [answer(cr.FAILED), {"user": {"login": "someone"}, "body": cr.MARKER + "\n" + cr.ANSWERED}]
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": True}
+
+
+def test_gate_doesnt_count_errors_limits_or_forged_answers(tmp_path, monkeypatch):
+    def responses(path):
+        if path.startswith("search/"):
+            return {"total_count": 0}
+        if path.startswith(f"repos/{cr.REPO}/issues?"):
+            return [{"number": 5}]
+        return [answer(cr.FAILED), answer(cr.LIMITED),
+                {"user": {"login": "someone"}, "body": cr.MARKER + "\n" + cr.ANSWERED}]
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": False}
+
+
+def test_gate_internal_needs_a_merged_pr(tmp_path, monkeypatch):
+    seen = []
+
+    def responses(path):
+        seen.append(path)
+        return {"total_count": 1}
+    assert gate_with(tmp_path, monkeypatch, responses)["internal"] is True
+    assert "is%3Amerged" in seen[0]
+    assert gate_with(tmp_path, monkeypatch, lambda path: 1 / 0 if False else {}, "MEMBER")["internal"] is True
+
+
+def test_gate_fails_open(tmp_path, monkeypatch):
+    def responses(path):
+        raise OSError("HTTP Error 422")
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": False}
 
 
 def test_reply_includes_wheelgap_notes():
     p = cr.plan(cr.parse_form(form(log="Built crcmod==1.7")))
     err = ("wheelgap: note: crcmod 1.7 publishes no wheel for any Python or platform, only its sdist\n"
-           "Traceback-ish noise\nwheelgap: warning: something @x")
+           "Traceback-ish noise\nwheelgap: warning: something @x\n"
+           "wheelgap: note: pyproject.toml lists direct dependencies only (add --deps for PyPI)")
     comment = cr.reply_for_result(p, 1, MARKDOWN, err)
     assert "<details><summary>wheelgap's notes</summary>" in comment
     assert "- crcmod 1.7 publishes no wheel for any Python or platform, only its sdist" in comment
-    assert f"- something @{ZWSP}x" in comment and "noise" not in comment
+    assert f"- something @{ZWSP}x" in comment and "noise" not in comment and "--deps" not in comment
 
 
 def test_failed_log_gets_a_hint():
