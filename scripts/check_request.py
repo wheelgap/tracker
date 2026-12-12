@@ -4,6 +4,10 @@
     python3 scripts/check_request.py check EVENT.json GATE.json OUT.json  # with no token at all
     python3 scripts/check_request.py reply OUT.json                    # with issues: write
 
+    python3 scripts/check_request.py recheck-list LIST.json            # weekly, with the read-only token
+    python3 scripts/check_request.py recheck-run LIST.json OUT.json    # weekly, with no token
+    python3 scripts/check_request.py recheck-post OUT.json             # weekly, with issues: write
+
 Standard library only. The issue comes from anyone, so everything in it is untrusted data:
 
 - `gate` (the only step with a token, read-only) works out whether the person is internal (owner, member,
@@ -23,7 +27,9 @@ whether that issue was opened or reopened, and a request that ended in an error 
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -40,6 +46,13 @@ INTERNAL = "internal"
 MARKER = "<!-- wheelgap-check-request v1 -->"
 # The second line of a reply: what kind it is. Only an answer counts toward the day's limit.
 ANSWERED, FAILED, LIMITED = "<!-- answered -->", "<!-- error -->", "<!-- limit -->"
+UPDATE = "<!-- update -->"  # the weekly re-check's short "what changed" comment
+STATE_RE = re.compile(r"^<!-- state:([A-Za-z0-9+/=]{1,30000}) -->$", re.MULTILINE)
+MAX_STATE = 20_000  # characters of the state line; an answer with more gaps than fit isn't re-checked
+# Requests re-checked in one weekly run, least recently tried first. gh: requests read GitHub's API without a token
+# (60 calls an hour per runner address), so a run stays small.
+MAX_RECHECKS = 12
+RECHECK_DEADLINE = 60 * 60  # seconds: no new wheelgap run starts after this, so the job ends and posts in time
 BOT = "github-actions[bot]"
 # The wheelgap the board runs: main at a commit, since gh: and slow-install --from-log came after 0.19.0. Bump it
 # to a release (`wheelgap==X`) once one has both.
@@ -352,18 +365,143 @@ def action_snippet(p: dict, source: str | None) -> str | None:
     )
 
 
+def table_gaps(markdown: str, unknown: set | None = None, sizes: list | None = None) -> dict[str, dict]:
+    """The gaps in wheelgap's --markdown table: {name: {"version", "targets": [targets with no wheel]}}. Cells
+    wheelgap couldn't look up (`? unknown`) aren't gaps; pass a set as `unknown` to get them as (name, target), and
+    a list as `sizes` to get each row's cell count appended."""
+    lines = markdown.split("\n")
+    gaps: dict[str, dict] = {}
+    for i, line in enumerate(lines):
+        if line.startswith("| package | version | ") and line.endswith(" |"):
+            targets = [_unescape(t) for t in line[len("| package | version | "):-2].split(" | ")]
+            break
+    else:
+        return gaps
+    for line in lines[i + 2:]:
+        if not line.startswith("| "):
+            break
+        cells = line[2:-2].split(" | ") if line.endswith(" |") else []
+        if len(cells) != 2 + len(targets):
+            continue
+        name = _unescape(re.sub(r"^\[(.*)\]\([^)]*\)$", r"\1", cells[0]).split(" (via ", 1)[0]).strip()[:200]
+        if not name:
+            continue
+        if sizes is not None:
+            sizes.append(len(targets))
+        if unknown is not None:
+            unknown.update((name, t) for t, cell in zip(targets, cells[2:]) if "unknown" in cell)
+        missing = [t for t, cell in zip(targets, cells[2:]) if "source" in cell or "missing" in cell]
+        if missing:
+            # A lockfile can list one package more than once (torch, torch+cpu, torch+cu128): one entry for them.
+            version = _unescape(cells[1])[:100]
+            g = gaps.setdefault(name, {"version": version, "targets": []})
+            if version not in g["version"].split(", "):
+                g["version"] = (g["version"] + ", " + version)[:300]
+            g["targets"] = [t for t in targets if t in g["targets"] or t in missing]
+    return gaps
+
+
+def _unescape(text: str) -> str:
+    """Undo wheelgap's Markdown escapes; a backtick becomes a quote, so a name can't break a code span."""
+    return re.sub(r"\\(.)", r"\1", text).replace("`", "'")
+
+
+def checked_count(markdown: str) -> int | None:
+    """How many packages the answer checked, from its header line: wheelgap X · `uv.lock` · 95 packages."""
+    m = re.search(r"^wheelgap \S+ · .* · (\d+) packages? ·", markdown, re.MULTILINE)
+    return int(m.group(1)) if m else None
+
+
+def make_state(request: str, checked: str, gaps: dict) -> dict:
+    """Compact: the targets once, and each package's gap targets by index (versions aren't needed to compare)."""
+    targets = list(dict.fromkeys(t for g in gaps.values() for t in g.get("targets", [])))
+    return {"body": body_hash(request), "checked": checked, "t": targets,
+            "g": {n: [targets.index(t) for t in g.get("targets", [])] for n, g in gaps.items()}}
+
+
+def state_gaps(state: dict) -> dict[str, dict]:
+    targets = state.get("t") or []
+    out = {}
+    for name, idx in (state.get("g") or {}).items():
+        if isinstance(idx, list):
+            out[str(name)] = {"version": "", "targets": [targets[i] for i in idx
+                                                         if isinstance(i, int) and 0 <= i < len(targets)]}
+    return out
+
+
+def body_hash(body: str) -> str:
+    return hashlib.sha256((body or "").replace("\r\n", "\n").strip().encode()).hexdigest()
+
+
+def encode_state(state: dict) -> str:
+    """The state as an HTML comment, base64 so nothing in a package name can end the comment early."""
+    data = base64.b64encode(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).decode()
+    return f"<!-- state:{data} -->"
+
+
+def decode_state(comment: str) -> dict | None:
+    m = STATE_RE.search((comment or "").replace("\r\n", "\n"))
+    if not m:
+        return None
+    try:
+        state = json.loads(base64.b64decode(m.group(1), validate=True))
+    except (ValueError, TypeError):
+        return None
+    ok = isinstance(state, dict) and isinstance(state.get("g"), dict) and isinstance(state.get("t"), list)
+    return state if ok else None
+
+
+def change_note(old: dict, new: dict, since: str) -> str | None:
+    """A short comment on what changed between two checks' gaps, or None when nothing did."""
+    def pairs(gaps: dict) -> set[tuple[str, str]]:
+        return {(n, t) for n, g in gaps.items() if isinstance(g, dict) for t in g.get("targets", [])}
+    before, after = pairs(old), pairs(new)
+    if before == after:
+        return None
+    order = {t: i for i, t in enumerate(dict.fromkeys(
+        t for gaps in (new, old) for g in gaps.values() if isinstance(g, dict) for t in g.get("targets", [])))}
+    lines = []
+    closed = sorted(before - after, key=lambda nt: (nt[0], order.get(nt[1], 0)))
+    opened = sorted(after - before, key=lambda nt: (nt[0], order.get(nt[1], 0)))
+    for name in sorted({n for n, _ in closed}):
+        where = ", ".join(t for n, t in closed if n == name)
+        version = (new.get(name) or old.get(name) or {}).get("version", "")
+        if name in new:
+            lines.append(f"- `{name}` {version} now has a wheel for {where}")
+        else:
+            lines.append(f"- `{name}`: no gap now on {where}")
+    for name in sorted({n for n, _ in opened}):
+        where = ", ".join(t for n, t in opened if n == name)
+        lines.append(f"- `{name}` {new[name].get('version', '')} has no wheel for {where}")
+    left = len({n for n, _ in after})
+    head = f"Since the check on {since}:"
+    tail = ("No gaps left." if not after
+            else f"{left} package{'s' if left != 1 else ''} with gaps now (the answer above is updated).")
+    return quiet_mentions("\n\n".join([MARKER + "\n" + UPDATE, head, "\n".join(lines[:40]), tail]))
+
+
 FOOTER = (
     "<sub>wheelgap read only dependency files and pasted text: nothing from the project was installed or run. "
     "It's an unofficial tool, not part of pip, uv or PyPI. If something here looks wrong, reply on this issue.</sub>"
 )
 
 
-def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
-    """The comment for a finished wheelgap run."""
+def reply_for_result(p: dict, code: int, out: str, err: str, request: str | None = None,
+                     today: str | None = None, gaps: dict | None = None) -> str:
+    """The comment for a finished wheelgap run. `request` is the issue's body: an answer then carries the state the
+    weekly re-check compares with (the body's hash, the date and the gaps: `gaps`, or the table's) and says it will
+    be re-checked, unless the state is too big for a comment."""
     if code in (0, 1) and out.strip():
-        parts = [MARKER + "\n" + ANSWERED]
-        body = _cut(quiet_mentions(out.strip()), MAX_BODY)  # quieted first: it adds characters
-        parts.append(f"I checked {describe(p)}.")
+        today = today or dt.date.today().isoformat()
+        head = MARKER + "\n" + ANSWERED
+        state_line = ""
+        if request is not None:
+            state_line = encode_state(make_state(request, today, table_gaps(out) if gaps is None else gaps))
+            if len(state_line) > MAX_STATE:
+                state_line = ""
+        parts = [head + ("\n" + state_line if state_line else "")]
+        body = _cut(quiet_mentions(out.strip()), MAX_BODY - len(state_line))  # quieted first: it adds characters
+        parts.append(f"On {today} I checked {describe(p)}.")
         parts.append(body)
         notes = wheelgap_notes(err)
         if notes:
@@ -373,6 +511,10 @@ def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
             parts.append("To catch the next one before it reaches an install, this CI step fails when a dependency "
                          "would build from source:\n\n" + snippet)
         parts.append(f"To run the same check yourself:\n\n```\n{run_yourself(p)}\n```")
+        if state_line:
+            parts.append("I re-check open requests every Monday: this answer is kept up to date, and I comment here "
+                         "when a gap closes or a new one opens. Close the issue to stop. Editing the request stops "
+                         "the re-checks too: for a different check, open a new request.")
     else:
         parts = [MARKER + "\n" + FAILED]
         lines = [line for line in err.strip().split("\n") if line.startswith("wheelgap: error")] or \
@@ -433,7 +575,9 @@ def answered_since(login: str, since: dt.datetime, token: str) -> int:
         cq = urllib.parse.urlencode({"since": _iso(since), "per_page": 100})
         for c in _api(f"repos/{REPO}/issues/{int(issue['number'])}/comments?{cq}", token):
             body = c.get("body") or ""
-            if (c.get("user") or {}).get("login") == BOT and body.startswith(MARKER + "\n" + ANSWERED):
+            # created, not updated: the weekly re-check edits old answers, and that isn't a new one
+            if ((c.get("user") or {}).get("login") == BOT and body.startswith(MARKER + "\n" + ANSWERED)
+                    and (c.get("created_at") or "") >= _iso(since)):
                 count += 1
     return count
 
@@ -496,7 +640,7 @@ def check(event_path: str, gate_path: str, out_path: str, wheelgap: list[str] | 
             comment = reply_for_error(str(e))
         else:
             code, out, err = run_wheelgap(p, wheelgap or ["uvx", "--quiet", "--from", WHEELGAP_FROM, "wheelgap"])
-            comment = reply_for_result(p, code, out, err)
+            comment = reply_for_result(p, code, out, err, request=issue.get("body") or "")
     Path(out_path).write_text(json.dumps({"issue": issue["number"], "comment": comment, "labels": labels}),
                               encoding="utf-8")
     return 0
@@ -520,6 +664,134 @@ def reply(out_path: str) -> int:
     return 0
 
 
+# The weekly re-check, in three steps like the first answer: `recheck-list` (read-only token) finds the open
+# requests and their answers; `recheck-run` (no token) runs wheelgap again; `recheck-post` (issues: write) edits each
+# answer and comments on what changed, after checking the answer is the bot's, on that open request.
+
+
+def _bot_answer(comments: list[dict]) -> dict | None:
+    answers = [c for c in comments if (c.get("user") or {}).get("login") == BOT
+               and (c.get("body") or "").startswith(MARKER + "\n" + ANSWERED)]
+    return answers[-1] if answers else None
+
+
+def recheck_list(out_path: str) -> int:
+    """Open requests whose answer has state and whose body is unchanged since (an edited request would be a new
+    check without the day's limit), least recently checked first, at most MAX_RECHECKS."""
+    token = os.environ["GH_TOKEN"]
+    items = []
+    for page in range(1, 4):
+        q = urllib.parse.urlencode({"labels": LABEL, "state": "open", "per_page": 100, "page": page})
+        issues = _api(f"repos/{REPO}/issues?{q}", token)
+        for issue in issues:
+            if issue.get("pull_request"):
+                continue
+            comments = []
+            for cpage in range(1, 4):
+                batch = _api(f"repos/{REPO}/issues/{int(issue['number'])}/comments?per_page=100&page={cpage}", token)
+                comments += batch
+                if len(batch) < 100:
+                    break
+            answer = _bot_answer(comments)
+            state = decode_state(answer["body"]) if answer else None
+            if not state or state.get("body") != body_hash(issue.get("body") or ""):
+                continue
+            items.append({"issue": int(issue["number"]), "comment_id": int(answer["id"]),
+                          "body": issue.get("body") or "", "state": state})
+        if len(issues) < 100:
+            break
+    # Least recently tried first: a request whose re-check keeps failing goes to the back, not the front.
+    items.sort(key=lambda i: max(str(i["state"].get("checked", "")), str(i["state"].get("tried", ""))))
+    Path(out_path).write_text(json.dumps(items[:MAX_RECHECKS]), encoding="utf-8")
+    print(f"check_request: recheck-list: {len(items)} to re-check, {min(len(items), MAX_RECHECKS)} this run",
+          file=sys.stderr)
+    return 0
+
+
+def recheck_run(list_path: str, out_path: str, wheelgap: list[str] | None = None, today: str | None = None,
+                deadline: float = RECHECK_DEADLINE) -> int:
+    """For each listed request: wheelgap again; the updated answer, and a note when the gaps changed. A run that
+    fails (exit 2, a timeout, GitHub refusing, no packages checked) leaves the answer as it is and records the
+    try, so it goes to the back of next week's queue. Results are written as they come, and no run starts after
+    `deadline` seconds."""
+    import time
+    start = time.monotonic()
+    today = today or dt.date.today().isoformat()
+    results: list[dict] = []
+    for item in json.loads(Path(list_path).read_text(encoding="utf-8")):
+        if time.monotonic() - start > deadline:
+            break
+        tried = {"issue": item["issue"], "comment_id": item["comment_id"], "tried": today}
+        try:
+            p = plan(parse_form(item["body"]))
+        except RequestError:
+            results.append(tried)
+            continue
+        code, out, err = run_wheelgap(p, wheelgap or ["uvx", "--quiet", "--from", WHEELGAP_FROM, "wheelgap"])
+        old = state_gaps(item["state"])
+        unknown: set = set()
+        sizes: list = []
+        new = table_gaps(out, unknown, sizes) if code in (0, 1) else {}
+        # A failed try leaves the answer as it was: wheelgap failed, checked nothing, couldn't look up a package that
+        # had a gap last time (so it can't say whether that gap closed), or couldn't look up most of the table (PyPI
+        # having a bad day: the answer would be a week of "unknown").
+        lost = any((name, t) in unknown for name, g in old.items() for t in g["targets"])
+        if (code not in (0, 1) or not out.strip() or not checked_count(out) or lost
+                or 2 * len(unknown) > sum(sizes)):
+            print(f"check_request: recheck-run: #{item['issue']}: exit {code}, {len(unknown)} unknown, lost={lost}",
+                  file=sys.stderr)
+            results.append(tried)
+        else:
+            comment = reply_for_result(p, code, out, err, request=item["body"], today=today, gaps=new)
+            note = change_note(old, new, str(item["state"].get("checked", "")))
+            results.append({"issue": item["issue"], "comment_id": item["comment_id"], "comment": comment,
+                            "note": note})
+        Path(out_path).write_text(json.dumps(results), encoding="utf-8")
+    Path(out_path).write_text(json.dumps(results), encoding="utf-8")
+    return 0
+
+
+def recheck_post(out_path: str) -> int:
+    token = os.environ["GH_TOKEN"]
+    for r in json.loads(Path(out_path).read_text(encoding="utf-8")):
+        number, comment_id = int(r["issue"]), int(r["comment_id"])
+        tried = r.get("tried")
+        comment = quiet_mentions(str(r.get("comment") or ""))
+        note = quiet_mentions(str(r["note"])) if r.get("note") else None
+        if tried is None and (not comment.startswith(MARKER + "\n" + ANSWERED) or len(comment) > 65_000):
+            print(f"check_request: recheck-post: #{number}: refusing the answer", file=sys.stderr)
+            continue
+        if tried is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(tried)):
+            continue
+        if note is not None and (not note.startswith(MARKER + "\n" + UPDATE) or len(note) > 65_000):
+            print(f"check_request: recheck-post: #{number}: refusing the note", file=sys.stderr)
+            continue
+        try:
+            old = _api(f"repos/{REPO}/issues/comments/{comment_id}", token)
+            issue = _api(f"repos/{REPO}/issues/{number}", token)
+            old_body = (old.get("body") or "").replace("\r\n", "\n")
+            if ((old.get("user") or {}).get("login") != BOT
+                    or not old_body.startswith(MARKER + "\n" + ANSWERED)
+                    or not str(old.get("issue_url", "")).endswith(f"/repos/{REPO}/issues/{number}")
+                    or issue.get("state") != "open"
+                    or LABEL not in [label.get("name") for label in issue.get("labels", [])]):
+                print(f"check_request: recheck-post: #{number}: not an open request's answer", file=sys.stderr)
+                continue
+            if tried is not None:
+                # Only the state changes: the try's date, so the request goes to the back of the queue.
+                state = decode_state(old_body)
+                if state is None:
+                    continue
+                state["tried"] = str(tried)
+                comment = STATE_RE.sub(lambda m: encode_state(state), old_body, count=1)
+            _api(f"repos/{REPO}/issues/comments/{comment_id}", token, "PATCH", {"body": comment})
+            if note:
+                _api(f"repos/{REPO}/issues/{number}/comments", token, "POST", {"body": note})
+        except (OSError, ValueError) as e:
+            print(f"check_request: recheck-post: #{number}: {e}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == "gate":
         return gate(argv[1], argv[2])
@@ -527,6 +799,12 @@ def main(argv: list[str]) -> int:
         return check(argv[1], argv[2], argv[3])
     if len(argv) == 2 and argv[0] == "reply":
         return reply(argv[1])
+    if len(argv) == 2 and argv[0] == "recheck-list":
+        return recheck_list(argv[1])
+    if len(argv) == 3 and argv[0] == "recheck-run":
+        return recheck_run(argv[1], argv[2])
+    if len(argv) == 2 and argv[0] == "recheck-post":
+        return recheck_post(argv[1])
     print(__doc__, file=sys.stderr)
     return 2
 

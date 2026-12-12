@@ -1,5 +1,6 @@
 """Offline checks for scripts/check_request.py (no network; wheelgap is a stand-in script)."""
 
+import datetime as dt
 import json
 import sys
 import textwrap
@@ -158,7 +159,7 @@ def test_reply_with_gaps_has_the_answer_a_ci_step_and_the_command():
     p = cr.plan(cr.parse_form(form(repo="psf/requests@main")))
     comment = cr.reply_for_result(p, 1, MARKDOWN, "wheelgap: note: x")
     assert comment.startswith(cr.MARKER + "\n" + cr.ANSWERED)
-    assert "I checked `psf/requests@main` on Python 3.15 for linux-x86_64, win-amd64." in comment
+    assert " I checked `psf/requests@main` on Python 3.15 for linux-x86_64, win-amd64." in comment
     assert "| crcmod | 1.7 | ● source |" in comment
     assert "args: uv.lock -p 3.15 -t linux-x86_64,win-amd64" in comment
     assert f"{cr.RUN_YOURSELF} gh:psf/requests@main -p 3.15" in comment
@@ -285,8 +286,9 @@ def gate_with(tmp_path, monkeypatch, responses, association="NONE"):
     return json.loads(out.read_text())
 
 
-def answer(kind):
-    return {"user": {"login": cr.BOT}, "body": cr.MARKER + "\n" + kind + "\n\nI checked ..."}
+def answer(kind, created=None):
+    created = created or cr._iso(dt.datetime.now(dt.timezone.utc))
+    return {"user": {"login": cr.BOT}, "body": cr.MARKER + "\n" + kind + "\n\nI checked ...", "created_at": created}
 
 
 def test_gate_limits_after_an_answer_on_any_request(tmp_path, monkeypatch):
@@ -402,3 +404,303 @@ def test_gate_one_failing_repo_doesnt_skip_the_others(tmp_path, monkeypatch):
             return [{"number": 3, "pull_request": {"merged_at": "2026-12-01T00:00:00Z"}}]
         return []
     assert gate_with(tmp_path, monkeypatch, responses) == {"internal": True, "limited": False}
+
+
+def test_gate_doesnt_count_an_old_answer_the_weekly_check_edited(tmp_path, monkeypatch):
+    def responses(path):
+        if "labels=check-request" in path:
+            return [{"number": 4}]
+        if "state=closed" in path:
+            return []
+        return [answer(cr.ANSWERED, created="2026-11-01T00:00:00Z")]  # edited since, so listed, but old
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": False}
+
+
+TABLE = textwrap.dedent("""\
+    ### wheelgap: 2 of 9 packages have gaps
+
+    wheelgap 0.19.0 · `uv.lock` · 9 packages · Python 3.15
+
+    | package | version | linux-x86\\_64 | win-amd64 |
+    | --- | --- | --- | --- |
+    | [ray](https://wheelgap.github.io/tracker/p/ray/) | 2.9.0 | ● source | ✓ |
+    | [markupsafe (via torch)](https://wheelgap.github.io/tracker/p/markupsafe/) | 3.0.2 | ✗ missing | ● source |
+    | psutil | 7.1.0 | ✓ | – |
+
+    7 packages with wheels for every target hidden (`--all` to show).
+""")
+
+
+def test_table_gaps():
+    assert cr.table_gaps(TABLE) == {
+        "ray": {"version": "2.9.0", "targets": ["linux-x86_64"]},
+        "markupsafe": {"version": "3.0.2", "targets": ["linux-x86_64", "win-amd64"]},
+    }
+    assert cr.table_gaps("### wheelgap: every package has a wheel") == {}
+
+
+def test_state_round_trips_and_cant_end_the_comment():
+    state = cr.make_state("x", "2026-12-14", {"evil-->name": {"version": "1", "targets": ["a"]}})
+    encoded = cr.encode_state(state)
+    assert "-->" not in encoded[: -len(" -->")]
+    assert cr.decode_state("text\n" + encoded + "\nmore") == state
+    assert cr.decode_state("<!-- state:!!! -->") is None
+    assert cr.decode_state("no state") is None
+
+
+def test_answer_carries_state_and_says_it_is_rechecked():
+    p = cr.plan(cr.parse_form(form(repo="a/b")))
+    comment = cr.reply_for_result(p, 1, TABLE, "", request="BODY", today="2026-12-14")
+    state = cr.decode_state(comment)
+    assert state == cr.make_state("BODY", "2026-12-14", cr.table_gaps(TABLE))
+    assert cr.state_gaps(state) == {n: {"version": "", "targets": g["targets"]} for n, g in cr.table_gaps(TABLE).items()}
+    assert comment.startswith(cr.MARKER + "\n" + cr.ANSWERED + "\n<!-- state:")
+    assert "every Monday" in comment and "On 2026-12-14 I checked" in comment and "Editing the request" in comment
+
+
+def test_change_note():
+    old = cr.table_gaps(TABLE)
+    assert cr.change_note(old, old, "2026-12-07") is None
+    new = {"markupsafe": {"version": "3.0.3", "targets": ["win-amd64"]},
+           "pyyaml": {"version": "6.0.2", "targets": ["win-amd64"]}}
+    note = cr.change_note(old, new, "2026-12-07")
+    assert note.startswith(cr.MARKER + "\n" + cr.UPDATE)
+    assert "Since the check on 2026-12-07:" in note
+    assert "- `markupsafe` 3.0.3 now has a wheel for linux-x86_64" in note
+    assert "- `ray`: no gap now on linux-x86_64" in note
+    assert "- `pyyaml` 6.0.2 has no wheel for win-amd64" in note
+    assert "2 packages with gaps now" in note
+    assert cr.change_note(old, {}, "2026-12-07").endswith("No gaps left.")
+
+
+def fake_api(monkeypatch, routes, calls):
+    def api(path, token, method="GET", data=None):
+        calls.append((method, path, data))
+        if method == "GET":
+            for prefix, value in routes.items():
+                if path == prefix or path.startswith(prefix + "?"):
+                    return value
+        return {}
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setattr(cr, "_api", api)
+
+
+def bot_answer(cid, body, checked="2026-12-07", gaps=None):
+    state = cr.encode_state(cr.make_state(body, checked, gaps or {}))
+    return {"id": cid, "user": {"login": cr.BOT}, "body": cr.MARKER + "\n" + cr.ANSWERED + "\n" + state + "\n\nx"}
+
+
+def test_recheck_list_skips_edited_unanswered_and_forged(tmp_path, monkeypatch):
+    a, b, c = form(repo="a/b"), form(repo="c/d"), form(repo="e/f")
+    routes = {
+        f"repos/{cr.REPO}/issues": [{"number": 1, "body": a}, {"number": 2, "body": b + " edited"},
+                                    {"number": 3, "body": c}, {"number": 4, "body": a, "pull_request": {}}],
+        f"repos/{cr.REPO}/issues/1/comments": [bot_answer(11, a, "2026-12-07")],
+        f"repos/{cr.REPO}/issues/2/comments": [bot_answer(22, b)],
+        f"repos/{cr.REPO}/issues/3/comments": [dict(bot_answer(33, c), user={"login": "someone"})],
+    }
+    fake_api(monkeypatch, routes, [])
+    out = tmp_path / "list.json"
+    cr.recheck_list(str(out))
+    assert [(i["issue"], i["comment_id"]) for i in json.loads(out.read_text())] == [(1, 11)]
+
+
+def test_recheck_run_updates_and_notes_changes(tmp_path, monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    table = tmp_path / "table.md"
+    table.write_text(TABLE)
+    fake = tmp_path / "fake.py"
+    fake.write_text(f"import sys\nprint(open({str(table)!r}).read())\nsys.exit(1)\n")
+    items = [{"issue": 1, "comment_id": 11, "body": form(repo="a/b"),
+              "state": cr.make_state("", "2026-12-07", {"ray": {"targets": ["linux-x86_64"]}})},
+             {"issue": 2, "comment_id": 22, "body": "not a form", "state": cr.make_state("", "x", {})}]
+    lst = tmp_path / "list.json"
+    lst.write_text(json.dumps(items))
+    out = tmp_path / "out.json"
+    cr.recheck_run(str(lst), str(out), wheelgap=[sys.executable, str(fake)], today="2026-12-14")
+    results = json.loads(out.read_text())
+    assert [r["issue"] for r in results] == [1, 2]
+    assert results[1] == {"issue": 2, "comment_id": 22, "tried": "2026-12-14"}  # a form that no longer passes
+    assert cr.decode_state(results[0]["comment"])["checked"] == "2026-12-14"
+    assert "`markupsafe` 3.0.2 has no wheel for linux-x86_64, win-amd64" in results[0]["note"]
+
+
+def test_recheck_run_leaves_a_failed_run_alone(tmp_path, monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    lst = tmp_path / "list.json"
+    lst.write_text(json.dumps([{"issue": 1, "comment_id": 11, "body": form(repo="a/b"),
+                                "state": cr.make_state("", "x", {})}]))
+    out = tmp_path / "out.json"
+    cr.recheck_run(str(lst), str(out), wheelgap=["false"], today="2026-12-14")
+    assert json.loads(out.read_text()) == [{"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_recheck_post_edits_only_the_bots_answer_on_an_open_request(tmp_path, monkeypatch):
+    good = {"user": {"login": cr.BOT}, "body": cr.MARKER + "\n" + cr.ANSWERED + "\nold",
+            "issue_url": f"https://api.github.com/repos/{cr.REPO}/issues/1"}
+    labelled = [{"name": "check-request"}]
+    routes = {
+        f"repos/{cr.REPO}/issues/comments/11": good,
+        f"repos/{cr.REPO}/issues/comments/22": dict(good, issue_url=f"https://api.github.com/repos/{cr.REPO}/issues/9"),
+        f"repos/{cr.REPO}/issues/comments/33": dict(good, user={"login": "someone"},
+                                                    issue_url=f"https://api.github.com/repos/{cr.REPO}/issues/3"),
+        f"repos/{cr.REPO}/issues/comments/44": dict(good, issue_url=f"https://api.github.com/repos/{cr.REPO}/issues/4"),
+        f"repos/{cr.REPO}/issues/1": {"state": "open", "labels": labelled},
+        f"repos/{cr.REPO}/issues/2": {"state": "open", "labels": labelled},
+        f"repos/{cr.REPO}/issues/3": {"state": "open", "labels": labelled},
+        f"repos/{cr.REPO}/issues/4": {"state": "closed", "labels": labelled},
+    }
+    calls = []
+    fake_api(monkeypatch, routes, calls)
+    new = cr.MARKER + "\n" + cr.ANSWERED + "\nnew"
+    note = cr.MARKER + "\n" + cr.UPDATE + "\nchanged"
+    out = tmp_path / "out.json"
+    out.write_text(json.dumps([
+        {"issue": 1, "comment_id": 11, "comment": new, "note": note},
+        {"issue": 2, "comment_id": 22, "comment": new, "note": None},  # the answer is on another issue
+        {"issue": 3, "comment_id": 33, "comment": new, "note": None},  # not the bot's
+        {"issue": 4, "comment_id": 44, "comment": new, "note": None},  # a closed request
+        {"issue": 1, "comment_id": 11, "comment": "no marker", "note": None},
+        {"issue": 1, "comment_id": 11, "comment": new, "note": "@everyone no marker"},
+    ]))
+    cr.recheck_post(str(out))
+    writes = [(m, p) for m, p, _ in calls if m != "GET"]
+    assert writes == [("PATCH", f"repos/{cr.REPO}/issues/comments/11"), ("POST", f"repos/{cr.REPO}/issues/1/comments")]
+
+
+def test_table_gaps_merges_a_package_listed_twice():
+    table = TABLE.replace("| psutil | 7.1.0 | ✓ | – |",
+                          "| ray | 2.9.0+cpu | ✓ | ● source |\n| ray | 2.9.0 | ● source | ✓ |")
+    assert cr.table_gaps(table)["ray"] == {"version": "2.9.0, 2.9.0+cpu", "targets": ["linux-x86_64", "win-amd64"]}
+
+
+def test_change_note_keeps_the_table_order_of_platforms():
+    old = {}
+    new = {"x": {"version": "1", "targets": ["linux-x86_64", "linux-aarch64"]}}
+    assert "has no wheel for linux-x86_64, linux-aarch64" in cr.change_note(old, new, "d")
+
+
+def big_table(rows, targets=("linux-x86_64", "linux-aarch64", "musl-x86_64", "win-amd64")):
+    head = "### wheelgap: x\n\nwheelgap 0.19.0 · `uv.lock` · %d packages · Python 3.15\n\n" % rows
+    head += "| package | version | " + " | ".join(t.replace("_", "\\_") for t in targets) + " |\n"
+    head += "| --- | --- | " + " | ".join("---" for _ in targets) + " |\n"
+    body = "".join(f"| [package-number-{i}](https://wheelgap.github.io/tracker/p/package-number-{i}/) | 1.{i} | "
+                   + " | ".join("● source" for _ in targets) + " |\n" for i in range(rows))
+    return head + body
+
+
+@pytest.mark.parametrize("rows", [150, 250, 600])
+def test_a_big_answer_always_fits_a_comment(rows):
+    p = cr.plan(cr.parse_form(form(repo="a/b")))
+    comment = cr.reply_for_result(p, 1, big_table(rows), "", request="BODY", today="2026-12-14")
+    assert len(comment) <= 65_000
+    state = cr.decode_state(comment)
+    if state is None:  # too many gaps to keep: then it doesn't promise a re-check
+        assert "every Monday" not in comment
+    else:
+        assert len(cr.state_gaps(state)) == rows and "every Monday" in comment
+
+
+def test_table_gaps_reports_unknown_cells_and_unescapes_names():
+    table = TABLE.replace("| psutil | 7.1.0 | ✓ | – |", "| we\\*ird\\`name | 1 | ? unknown | ● source |")
+    unknown = set()
+    gaps = cr.table_gaps(table, unknown)
+    assert unknown == {("we*ird'name", "linux-x86_64")}
+    assert gaps["we*ird'name"]["targets"] == ["win-amd64"]
+
+
+def test_checked_count():
+    assert cr.checked_count(TABLE) == 9
+    assert cr.checked_count("wheelgap 0.19.0 · `requirements.txt` · 1 package · Python 3.15") == 1
+    assert cr.checked_count("### nothing") is None
+
+
+def run_once(tmp_path, monkeypatch, output, state, exit_code=1):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    answer_file = tmp_path / "answer.md"
+    answer_file.write_text(output)
+    fake = tmp_path / "fake.py"
+    fake.write_text(f"import sys\nprint(open({str(answer_file)!r}).read())\nsys.exit({exit_code})\n")
+    lst = tmp_path / "list.json"
+    lst.write_text(json.dumps([{"issue": 1, "comment_id": 11, "body": form(repo="a/b"), "state": state}]))
+    out = tmp_path / "out.json"
+    cr.recheck_run(str(lst), str(out), wheelgap=[sys.executable, str(fake)], today="2026-12-14")
+    return json.loads(out.read_text())
+
+
+def test_an_unknown_cell_where_a_gap_was_is_a_failed_try(tmp_path, monkeypatch):
+    state = cr.make_state("", "2026-12-07", {"ray": {"targets": ["linux-x86_64"]},
+                                             "markupsafe": {"targets": ["linux-x86_64", "win-amd64"]}})
+    output = TABLE.replace("| [ray](https://wheelgap.github.io/tracker/p/ray/) | 2.9.0 | ● source | ✓ |",
+                           "| [ray](https://wheelgap.github.io/tracker/p/ray/) | 2.9.0 | ? unknown | ✓ |")
+    assert run_once(tmp_path, monkeypatch, output, state) == [{"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_a_mostly_unknown_table_is_a_failed_try(tmp_path, monkeypatch):
+    state = cr.make_state("", "2026-12-07", {})
+    output = TABLE.replace("● source", "? unknown").replace("✗ missing", "? unknown").replace("✓", "? unknown")
+    assert run_once(tmp_path, monkeypatch, output, state) == [{"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_a_lasting_unknown_elsewhere_doesnt_stop_the_update(tmp_path, monkeypatch):
+    # omniload's dlt is "? unknown" every week (no release matches): the rest still updates.
+    state = cr.make_state("", "2026-12-07", cr.table_gaps(TABLE))
+    output = TABLE.replace("| psutil | 7.1.0 | ✓ | – |", "| dlt | ? | ? unknown | ? unknown |")
+    [r] = run_once(tmp_path, monkeypatch, output, state)
+    assert r["note"] is None and cr.decode_state(r["comment"])["checked"] == "2026-12-14"
+
+
+def test_a_run_that_checked_nothing_is_a_failed_try(tmp_path, monkeypatch):
+    state = cr.make_state("", "2026-12-07", {"ray": {"targets": ["linux-x86_64"]}})
+    output = "### wheelgap: nothing to check\n\nwheelgap 0.19.0 · `uv.lock` · 0 packages · Python 3.15\n"
+    assert run_once(tmp_path, monkeypatch, output, state, exit_code=0) == [
+        {"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_recheck_run_stops_at_the_deadline(tmp_path, monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    lst = tmp_path / "list.json"
+    lst.write_text(json.dumps([{"issue": n, "comment_id": n, "body": form(repo="a/b"),
+                                "state": cr.make_state("", "x", {})} for n in (1, 2)]))
+    out = tmp_path / "out.json"
+    cr.recheck_run(str(lst), str(out), wheelgap=["false"], today="2026-12-14", deadline=-1)
+    assert json.loads(out.read_text()) == []
+
+
+def test_recheck_list_puts_failed_tries_at_the_back(tmp_path, monkeypatch):
+    a, b = form(repo="a/b"), form(repo="c/d")
+    stale = cr.make_state(a, "2026-11-30", {})
+    stale["tried"] = "2026-12-14"
+    answer_a = {"id": 11, "user": {"login": cr.BOT},
+                "body": cr.MARKER + "\n" + cr.ANSWERED + "\n" + cr.encode_state(stale) + "\n\nx"}
+    routes = {
+        f"repos/{cr.REPO}/issues": [{"number": 1, "body": a}, {"number": 2, "body": b}],
+        f"repos/{cr.REPO}/issues/1/comments": [answer_a],
+        f"repos/{cr.REPO}/issues/2/comments": [bot_answer(22, b, "2026-12-07")],
+    }
+    fake_api(monkeypatch, routes, [])
+    out = tmp_path / "list.json"
+    cr.recheck_list(str(out))
+    assert [i["issue"] for i in json.loads(out.read_text())] == [2, 1]
+
+
+def test_recheck_post_records_a_failed_try_in_the_state_only(tmp_path, monkeypatch):
+    state = cr.make_state("B", "2026-12-07", {"ray": {"targets": ["linux-x86_64"]}})
+    old_body = cr.MARKER + "\n" + cr.ANSWERED + "\n" + cr.encode_state(state) + "\r\n\r\nthe answer"
+    routes = {
+        f"repos/{cr.REPO}/issues/comments/11": {"user": {"login": cr.BOT}, "body": old_body,
+                                                 "issue_url": f"https://api.github.com/repos/{cr.REPO}/issues/1"},
+        f"repos/{cr.REPO}/issues/1": {"state": "open", "labels": [{"name": "check-request"}]},
+    }
+    calls = []
+    fake_api(monkeypatch, routes, calls)
+    out = tmp_path / "out.json"
+    out.write_text(json.dumps([{"issue": 1, "comment_id": 11, "tried": "2026-12-14"},
+                               {"issue": 1, "comment_id": 11, "tried": "not a date"}]))
+    cr.recheck_post(str(out))
+    [(method, path, data)] = [c for c in calls if c[0] != "GET"]
+    assert (method, path) == ("PATCH", f"repos/{cr.REPO}/issues/comments/11")
+    assert data["body"].endswith("\n\nthe answer")
+    new_state = cr.decode_state(data["body"])
+    assert new_state["tried"] == "2026-12-14" and new_state["checked"] == "2026-12-07"
+    assert cr.state_gaps(new_state) == cr.state_gaps(state)
