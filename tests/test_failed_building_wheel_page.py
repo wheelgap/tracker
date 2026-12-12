@@ -271,3 +271,30 @@ def test_linked_from_the_home_page_and_published_after_the_package_pages():
     # only if it's there); unguarded, so a failure can't publish the package pages' links dead.
     assert step.index("scripts/build_pages.py") < built < step.index("scripts/build_install_builds.py")
     assert "if ! python3 scripts/build_failed_building_wheel.py" not in step
+
+def test_sdist_only_package_is_not_advised_another_python():
+    sdist = package(1, "srconly", {t["label"]: "source" for t in TARGETS},
+                    issues_url="https://github.com/example/srconly/issues")
+    older_sdist = package(2, "oldsrc", {t["label"]: "source" for t in TARGETS},
+                          way_out={L14: older("0.9")})
+    with_wheels = package(3, "somewheel", {L14: "source", W14: "source"})
+    data = coverage([sdist, older_sdist, with_wheels])
+
+    def answer(p):
+        out = build_pages.page(p, data, "3.15")
+        return out.split('id="why-it-fails">', 1)[1].split("</section>", 1)[0]
+
+    section = answer(sdist)
+    assert "srconly 1.0 publishes only its source, so every install on every Python builds it." in section
+    assert "use a Python and platform that has a wheel" not in section
+    assert "install a release that has one" not in section
+    assert "give the build what it needs" in section
+    assert 'ask the project for a wheel (<a href="https://github.com/example/srconly/issues">its issue tracker</a>)' in section
+
+    older_section = answer(older_sdist)
+    assert "use a Python and platform that has a wheel" not in older_section
+    assert "install a release that has one (the table names it where there is one)" in older_section
+
+    wheel_section = answer(with_wheels)
+    assert "use a Python and platform that has a wheel (the table)" in wheel_section
+    assert "publishes only its source" not in wheel_section
