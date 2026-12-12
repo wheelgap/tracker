@@ -1,0 +1,68 @@
+name: Check request
+
+# Answers a "Check my project" issue (.github/ISSUE_TEMPLATE/check-my-project.yml, tracker#370) with one comment:
+# scripts/check_request.py runs wheelgap on the repository, requirements or install log the issue gives, and replies
+# with the gaps and the fix for each.
+#
+# The issue is anyone's, so its text is only ever data: it reaches the script through the event file, never through
+# an expression in a run: line. The check job has a read-only token (which wheelgap isn't given) and only reads
+# dependency files through GitHub's API or the pasted text: nothing from the project is installed or run. The reply
+# job, the only one that can write to issues, runs our script on the check job's JSON and nothing else.
+
+on:
+  issues:
+    types: [opened, reopened]
+
+permissions: {}
+
+concurrency:
+  group: check-request-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: contains(github.event.issue.labels.*.name, 'check-request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_request.py
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Run wheelgap on the request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_request.py check "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/reply.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reply
+          path: ${{ runner.temp }}/reply.json
+          retention-days: 7
+
+  reply:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_request.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reply
+          path: ${{ runner.temp }}/reply
+      - name: Post the reply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_request.py reply "$RUNNER_TEMP/reply/reply.json"
