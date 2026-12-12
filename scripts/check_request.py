@@ -75,6 +75,10 @@ TARGET_RE = re.compile(r"[a-z0-9_]+(?:[-/][a-z0-9_]+){0,3}")
 MENTION_RE = re.compile(r"@(?=[A-Za-z0-9])")
 # owner/repo#123, which would put a "mentioned this" line on another project's issue.
 XREF_RE = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?=\d)")
+# A link to a GitHub issue or pull request (wheelgap's --fix names the upstream issue asking for a wheel), bare or as
+# a Markdown link: posted as it is, it puts a "mentioned this" line on that issue every time.
+ISSUE_URL = r"https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull|discussions)/\d+[A-Za-z0-9#/_.=-]*"
+ISSUE_LINK_RE = re.compile(rf"\[[^\]\n]{{0,300}}\]\(({ISSUE_URL})\)|({ISSUE_URL})")
 ZWSP = chr(0x200B)
 # One requirement line the board reads: a name, optional extras, an optional version specifier, an optional marker.
 # Anything else (options such as -r or --index-url, URLs, paths) is refused, and the file wheelgap reads is rebuilt
@@ -185,7 +189,7 @@ def check_requirements(text: str) -> str:
     kept = []
     for raw in text.split("\n"):
         line = HASH_RE.sub("", raw.split("#", 1)[0]).strip().rstrip("\\").strip()
-        if not line:
+        if not line or line in ("-e .", "-e ./", "."):  # the project itself, as `uv export` lists it
             continue
         if not REQUIREMENT_RE.fullmatch(line):
             raise RequestError(
@@ -273,7 +277,16 @@ def quiet_mentions(text: str) -> str:
 
 
 def _quiet(text: str) -> str:
-    return XREF_RE.sub(lambda m: m.group(1) + "#" + ZWSP, MENTION_RE.sub("@" + ZWSP, text))
+    """Outside code: issue links into code spans (no "mentioned this" upstream), then mentions and owner/repo#N."""
+    parts = ISSUE_LINK_RE.split(text)
+    out = []
+    # split() gives: text, link-url-or-None, bare-url-or-None, text, ...
+    for i in range(0, len(parts), 3):
+        piece = parts[i]
+        out.append(XREF_RE.sub(lambda m: m.group(1) + "#" + ZWSP, MENTION_RE.sub("@" + ZWSP, piece)))
+        if i + 1 < len(parts):
+            out.append("`" + (parts[i + 1] or parts[i + 2]) + "`")
+    return "".join(out)
 
 
 def _cut(body: str, limit: int) -> str:
@@ -282,7 +295,7 @@ def _cut(body: str, limit: int) -> str:
     if len(body) <= limit:
         return body
     body = body[:limit].rsplit("\n", 1)[0]
-    if sum(1 for line in body.split("\n") if line.lstrip().startswith("```")) % 2:
+    if sum(1 for line in body.split("\n") if re.fullmatch(r"\s*```[A-Za-z0-9_-]*\s*", line)) % 2:
         body += "\n```"
     body += "\n</details>" * max(0, body.count("<details") - body.count("</details>"))
     return body + "\n\n(cut short: the full answer is too long for a comment)"
@@ -349,7 +362,7 @@ def reply_for_result(p: dict, code: int, out: str, err: str) -> str:
     """The comment for a finished wheelgap run."""
     if code in (0, 1) and out.strip():
         parts = [MARKER + "\n" + ANSWERED]
-        body = _cut(out.strip(), MAX_BODY)
+        body = _cut(quiet_mentions(out.strip()), MAX_BODY)  # quieted first: it adds characters
         parts.append(f"I checked {describe(p)}.")
         parts.append(body)
         notes = wheelgap_notes(err)
@@ -418,7 +431,7 @@ def answered_since(login: str, since: dt.datetime, token: str) -> int:
     """How many of this person's requests the board answered after `since`. Lists their issues (not search, whose
     index lags) and counts the bot's answers on each, so a reopened issue's earlier answer counts too."""
     q = urllib.parse.urlencode({"creator": login, "labels": LABEL, "state": "all", "since": _iso(since),
-                                "per_page": 30})
+                                "per_page": 100})
     count = 0
     for issue in _api(f"repos/{REPO}/issues?{q}", token):
         cq = urllib.parse.urlencode({"since": _iso(since), "per_page": 100})
@@ -445,10 +458,13 @@ def gate(event_path: str, gate_path: str, now: dt.datetime | None = None) -> int
     internal = limited = False
     try:
         internal = is_internal(login, issue.get("author_association", ""), token)
-        if not internal:
+    except (OSError, ValueError, KeyError) as e:  # urllib's errors are OSErrors; search refuses flagged accounts
+        print(f"check_request: gate: internal: {e}", file=sys.stderr)
+    if not internal:
+        try:
             limited = answered_since(login, now - dt.timedelta(hours=24), token) > 0
-    except (OSError, ValueError, KeyError) as e:  # urllib's errors are OSErrors
-        print(f"check_request: gate: {e}", file=sys.stderr)
+        except (OSError, ValueError, KeyError) as e:
+            print(f"check_request: gate: limit: {e}", file=sys.stderr)
     Path(gate_path).write_text(json.dumps({"internal": internal, "limited": limited}), encoding="utf-8")
     return 0
 

@@ -16,9 +16,10 @@ on:
 
 permissions: {}
 
-# One run at a time per person, so a second request sees the first one's answer when it counts the day's limit.
+# One run at a time per issue. Not per person: GitHub keeps only one pending run in a group, so a third request
+# would cancel the second and leave it unanswered. Two requests opened in the same minute can both be answered.
 concurrency:
-  group: check-request-${{ github.event.issue.user.id }}
+  group: check-request-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:

@@ -85,7 +85,7 @@ def test_targets_and_python():
 
 @pytest.mark.parametrize("bad", [
     "-r /etc/passwd", "--index-url https://evil.example/simple", "x @ https://e.example/x.whl",
-    "x @ file:///etc/passwd", "  -e .", "./local/path", "/etc/passwd", "x==1 -r /etc/passwd",
+    "x @ file:///etc/passwd", "  -e ./other", "-e git+https://x", "./local/path", "/etc/passwd", "x==1 -r /etc/passwd",
 ])
 def test_requirements_refuses_options_urls_and_paths(bad):
     with pytest.raises(cr.RequestError):
@@ -344,3 +344,34 @@ def test_reply_includes_wheelgap_notes():
 def test_failed_log_gets_a_hint():
     p = cr.plan(cr.parse_form(form(log="hello")))
     assert "the install's own lines" in cr.reply_for_result(p, 2, "", "wheelgap: error: --from-log: found nothing")
+
+
+def test_issue_links_go_in_code_so_upstream_issues_get_no_mention():
+    text = ("- `crcmod 1.7`: an open issue asks for this wheel: https://github.com/o/r/issues/12\n"
+            "- see [the PR](https://github.com/o/r/pull/3) and https://github.com/o/r (not an issue)\n"
+            "```\nhttps://github.com/o/r/issues/9\n```")
+    out = cr.quiet_mentions(text)
+    assert "wheel: `https://github.com/o/r/issues/12`" in out
+    assert "see `https://github.com/o/r/pull/3` and https://github.com/o/r (not" in out
+    assert "```\nhttps://github.com/o/r/issues/9\n```" in out
+    assert cr.quiet_mentions(out) == out
+
+
+def test_quieting_is_done_before_the_cut():
+    p = cr.plan(cr.parse_form(form(repo="a/b")))
+    comment = cr.reply_for_result(p, 1, MARKDOWN + "| @x | 1 | ● source |\n" * 20000, "")
+    assert len(comment) < 60_000 and "cut short" in comment
+
+
+def test_uv_export_project_line_is_dropped():
+    assert cr.check_requirements("-e .\ncrcmod==1.7 \\\n    --hash=sha256:abc123") == "crcmod==1.7\n"
+
+
+def test_gate_still_limits_when_the_internal_check_fails(tmp_path, monkeypatch):
+    def responses(path):
+        if path.startswith("search/"):
+            raise OSError("HTTP Error 422: users cannot be searched")
+        if path.startswith(f"repos/{cr.REPO}/issues?"):
+            return [{"number": 4}]
+        return [answer(cr.ANSWERED)]
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": True}
