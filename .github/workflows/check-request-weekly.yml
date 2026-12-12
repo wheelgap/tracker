@@ -1,0 +1,70 @@
+name: Check request re-check
+
+# Every Monday, re-checks the open "Check my project" requests (tracker#370) with scripts/check_request.py: each
+# answer is edited to today's result, and the request gets a short comment when a gap closed or a new one opened.
+# Closing a request stops it; an edited request isn't re-checked (it would be a new check without the day's limit).
+#
+# The same split as check-request.yml: the list step has the read-only token and reads only the requests and the
+# bot's answers; the step that runs wheelgap has no token; the post job, the only one that can write to issues, runs
+# our script on the JSON and edits only the bot's own answer on an open request.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: check-request-weekly
+  cancel-in-progress: false
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_request.py
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: List the open requests to re-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_request.py recheck-list "$RUNNER_TEMP/list.json"
+      - name: Run wheelgap again
+        # No token in this step.
+        run: python3 scripts/check_request.py recheck-run "$RUNNER_TEMP/list.json" "$RUNNER_TEMP/rechecked.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rechecked
+          path: ${{ runner.temp }}/rechecked.json
+          retention-days: 7
+
+  post:
+    needs: recheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_request.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rechecked
+          path: ${{ runner.temp }}/rechecked
+      - name: Update the answers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_request.py recheck-post "$RUNNER_TEMP/rechecked/rechecked.json"
