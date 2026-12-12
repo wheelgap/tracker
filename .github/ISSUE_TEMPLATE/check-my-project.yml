@@ -1,0 +1,44 @@
+name: Check my project
+description: Find which dependencies have no prebuilt wheel for your Python and platforms, and how to fix each. A bot replies in a few minutes.
+title: "Check: "
+labels: ["check-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give **one** of: a public GitHub repository, pasted requirements, or a pasted install log (a failed install, or a slow one that built packages from source). [wheelgap](https://github.com/wheelgap/wheelgap) reads only dependency files and logs: nothing from your project is installed or run. Everything here is public.
+  - type: input
+    id: repo
+    attributes:
+      label: GitHub repository
+      description: "`OWNER/NAME`, `OWNER/NAME@BRANCH` or a github.com link. Public repositories only."
+      placeholder: psf/requests
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Or paste requirements
+      description: "`name==version` lines, as in a requirements.txt (pip-compile's hashes are fine; `-r` and URLs aren't read)."
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Or paste an install log
+      description: The output of pip, uv, Poetry or PDM, or a `docker build --progress=plain` log. Remove anything private first.
+      render: text
+  - type: input
+    id: python
+    attributes:
+      label: Python
+      description: The Python version you install on.
+      value: "3.15"
+  - type: input
+    id: targets
+    attributes:
+      label: Platforms
+      description: "Comma-separated, at most 8. Others: macos-arm64, win-arm64, musl-aarch64, linux/arm64 and the rest of `wheelgap --list-targets`."
+      value: linux-x86_64, linux-aarch64, musl-x86_64, win-amd64
+  - type: textarea
+    id: blocked
+    attributes:
+      label: What are you blocked on?
+      description: Optional. For a person to read, not the bot.
