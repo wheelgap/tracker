@@ -43,6 +43,8 @@ jobs:
         # No token in this step.
         run: python3 scripts/check_request.py recheck-run "$RUNNER_TEMP/list.json" "$RUNNER_TEMP/rechecked.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Also after a timeout: the results so far are written as each re-check finishes.
+        if: always()
         with:
           name: rechecked
           path: ${{ runner.temp }}/rechecked.json
@@ -50,6 +52,8 @@ jobs:
 
   post:
     needs: recheck
+    # Also when the re-check job timed out: post what it finished (the download fails if there's nothing).
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

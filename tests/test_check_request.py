@@ -519,7 +519,8 @@ def test_recheck_run_updates_and_notes_changes(tmp_path, monkeypatch):
     out = tmp_path / "out.json"
     cr.recheck_run(str(lst), str(out), wheelgap=[sys.executable, str(fake)], today="2026-12-14")
     results = json.loads(out.read_text())
-    assert [r["issue"] for r in results] == [1]
+    assert [r["issue"] for r in results] == [1, 2]
+    assert results[1] == {"issue": 2, "comment_id": 22, "tried": "2026-12-14"}  # a form that no longer passes
     assert cr.decode_state(results[0]["comment"])["checked"] == "2026-12-14"
     assert "`markupsafe` 3.0.2 has no wheel for linux-x86_64, win-amd64" in results[0]["note"]
 
@@ -627,14 +628,26 @@ def run_once(tmp_path, monkeypatch, output, state, exit_code=1):
     return json.loads(out.read_text())
 
 
-def test_an_unknown_cell_keeps_last_weeks_gap(tmp_path, monkeypatch):
+def test_an_unknown_cell_where_a_gap_was_is_a_failed_try(tmp_path, monkeypatch):
     state = cr.make_state("", "2026-12-07", {"ray": {"targets": ["linux-x86_64"]},
                                              "markupsafe": {"targets": ["linux-x86_64", "win-amd64"]}})
     output = TABLE.replace("| [ray](https://wheelgap.github.io/tracker/p/ray/) | 2.9.0 | ● source | ✓ |",
                            "| [ray](https://wheelgap.github.io/tracker/p/ray/) | 2.9.0 | ? unknown | ✓ |")
+    assert run_once(tmp_path, monkeypatch, output, state) == [{"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_a_mostly_unknown_table_is_a_failed_try(tmp_path, monkeypatch):
+    state = cr.make_state("", "2026-12-07", {})
+    output = TABLE.replace("● source", "? unknown").replace("✗ missing", "? unknown").replace("✓", "? unknown")
+    assert run_once(tmp_path, monkeypatch, output, state) == [{"issue": 1, "comment_id": 11, "tried": "2026-12-14"}]
+
+
+def test_a_lasting_unknown_elsewhere_doesnt_stop_the_update(tmp_path, monkeypatch):
+    # omniload's dlt is "? unknown" every week (no release matches): the rest still updates.
+    state = cr.make_state("", "2026-12-07", cr.table_gaps(TABLE))
+    output = TABLE.replace("| psutil | 7.1.0 | ✓ | – |", "| dlt | ? | ? unknown | ? unknown |")
     [r] = run_once(tmp_path, monkeypatch, output, state)
-    assert r["note"] is None
-    assert cr.state_gaps(cr.decode_state(r["comment"]))["ray"]["targets"] == ["linux-x86_64"]
+    assert r["note"] is None and cr.decode_state(r["comment"])["checked"] == "2026-12-14"
 
 
 def test_a_run_that_checked_nothing_is_a_failed_try(tmp_path, monkeypatch):

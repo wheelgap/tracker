@@ -365,9 +365,10 @@ def action_snippet(p: dict, source: str | None) -> str | None:
     )
 
 
-def table_gaps(markdown: str, unknown: set | None = None) -> dict[str, dict]:
+def table_gaps(markdown: str, unknown: set | None = None, sizes: list | None = None) -> dict[str, dict]:
     """The gaps in wheelgap's --markdown table: {name: {"version", "targets": [targets with no wheel]}}. Cells
-    wheelgap couldn't look up (`? unknown`) aren't gaps; pass a set as `unknown` to get them as (name, target)."""
+    wheelgap couldn't look up (`? unknown`) aren't gaps; pass a set as `unknown` to get them as (name, target), and
+    a list as `sizes` to get each row's cell count appended."""
     lines = markdown.split("\n")
     gaps: dict[str, dict] = {}
     for i, line in enumerate(lines):
@@ -385,6 +386,8 @@ def table_gaps(markdown: str, unknown: set | None = None) -> dict[str, dict]:
         name = _unescape(re.sub(r"^\[(.*)\]\([^)]*\)$", r"\1", cells[0]).split(" (via ", 1)[0]).strip()[:200]
         if not name:
             continue
+        if sizes is not None:
+            sizes.append(len(targets))
         if unknown is not None:
             unknown.update((name, t) for t, cell in zip(targets, cells[2:]) if "unknown" in cell)
         missing = [t for t, cell in zip(targets, cells[2:]) if "source" in cell or "missing" in cell]
@@ -718,24 +721,27 @@ def recheck_run(list_path: str, out_path: str, wheelgap: list[str] | None = None
     for item in json.loads(Path(list_path).read_text(encoding="utf-8")):
         if time.monotonic() - start > deadline:
             break
+        tried = {"issue": item["issue"], "comment_id": item["comment_id"], "tried": today}
         try:
             p = plan(parse_form(item["body"]))
         except RequestError:
+            results.append(tried)
             continue
         code, out, err = run_wheelgap(p, wheelgap or ["uvx", "--quiet", "--from", WHEELGAP_FROM, "wheelgap"])
-        if code not in (0, 1) or not out.strip() or not checked_count(out):
-            print(f"check_request: recheck-run: #{item['issue']}: exit {code}", file=sys.stderr)
-            results.append({"issue": item["issue"], "comment_id": item["comment_id"], "tried": today})
+        old = state_gaps(item["state"])
+        unknown: set = set()
+        sizes: list = []
+        new = table_gaps(out, unknown, sizes) if code in (0, 1) else {}
+        # A failed try leaves the answer as it was: wheelgap failed, checked nothing, couldn't look up a package that
+        # had a gap last time (so it can't say whether that gap closed), or couldn't look up most of the table (PyPI
+        # having a bad day: the answer would be a week of "unknown").
+        lost = any((name, t) in unknown for name, g in old.items() for t in g["targets"])
+        if (code not in (0, 1) or not out.strip() or not checked_count(out) or lost
+                or 2 * len(unknown) > sum(sizes)):
+            print(f"check_request: recheck-run: #{item['issue']}: exit {code}, {len(unknown)} unknown, lost={lost}",
+                  file=sys.stderr)
+            results.append(tried)
         else:
-            old = state_gaps(item["state"])
-            unknown: set = set()
-            new = table_gaps(out, unknown)
-            # A cell wheelgap couldn't look up this time keeps last week's gap: not a "now has a wheel".
-            for name, g in old.items():
-                kept = [t for t in g["targets"] if (name, t) in unknown]
-                if kept:
-                    n = new.setdefault(name, {"version": "", "targets": []})
-                    n["targets"] = list(dict.fromkeys(n["targets"] + kept))
             comment = reply_for_result(p, code, out, err, request=item["body"], today=today, gaps=new)
             note = change_note(old, new, str(item["state"].get("checked", "")))
             results.append({"issue": item["issue"], "comment_id": item["comment_id"], "comment": comment,
