@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generated": "2026-12-11",
+ "generated": "2026-12-12",
  "python": "3.16",
  "wheelgap": "0.19.0",
  "top": 100,
@@ -495,7 +495,7 @@
   {
    "rank": 169,
    "name": "uv",
-   "version": "0.13.14",
+   "version": "0.13.15",
    "results": {
     "linux-x86_64": "any",
     "linux-aarch64": "any",
@@ -863,7 +863,7 @@
   {
    "rank": 294,
    "name": "litellm",
-   "version": "1.113.2",
+   "version": "1.113.3",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -1023,7 +1023,7 @@
   {
    "rank": 372,
    "name": "hypothesis",
-   "version": "6.173.0",
+   "version": "6.173.2",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -1215,7 +1215,7 @@
   {
    "rank": 437,
    "name": "av",
-   "version": "19.0.2",
+   "version": "19.1.0",
    "results": {
     "linux-x86_64": "abi3",
     "linux-aarch64": "abi3",
@@ -1503,7 +1503,7 @@
   {
    "rank": 557,
    "name": "claude-agent-sdk",
-   "version": "0.2.192",
+   "version": "0.2.193",
    "results": {
     "linux-x86_64": "any",
     "linux-aarch64": "any",
