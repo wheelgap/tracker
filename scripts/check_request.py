@@ -7,8 +7,8 @@
 Standard library only. The issue comes from anyone, so everything in it is untrusted data:
 
 - `gate` (the only step with a token, read-only) works out whether the person is internal (owner, member,
-  collaborator, or the author of a merged pull request in one of the wheelgap organization's repositories) and whether they already had a
-  request answered in the last 24 hours. It reads nothing from the issue's text.
+  collaborator, or the author of a merged pull request in a wheelgap organization repository) and whether they
+  already had a request answered in the last 24 hours. It reads nothing from the issue's text.
 - `check` parses the form, checks each field against a strict pattern, and runs wheelgap on one of a public
   GitHub repository (`gh:OWNER/NAME[@REF]`, which reads only its dependency files through GitHub's API), pasted
   requirements (only `name[extras] specifier ; marker` lines, rebuilt from those alone) or a pasted install log
@@ -353,8 +353,8 @@ def action_snippet(p: dict, source: str | None) -> str | None:
 
 
 FOOTER = (
-    "<sub>wheelgap read only dependency files and pasted text: nothing from the project was installed or run. It's an unofficial "
-    "tool, not part of pip, uv or PyPI. If something here looks wrong, reply on this issue.</sub>"
+    "<sub>wheelgap read only dependency files and pasted text: nothing from the project was installed or run. "
+    "It's an unofficial tool, not part of pip, uv or PyPI. If something here looks wrong, reply on this issue.</sub>"
 )
 
 
@@ -448,11 +448,15 @@ def is_internal(login: str, association: str, token: str) -> bool:
     can say NONE for a member) nor, through search, pull requests outside this repository."""
     if association in ("OWNER", "MEMBER", "COLLABORATOR"):
         return True
+    q = urllib.parse.urlencode({"creator": login, "state": "closed", "per_page": 100})
     for repo in ORG_REPOS:
-        q = urllib.parse.urlencode({"creator": login, "state": "closed", "per_page": 100})
-        for item in _api(f"repos/{repo}/issues?{q}", token):
-            if (item.get("pull_request") or {}).get("merged_at"):
-                return True
+        try:  # one repo failing (a timeout, a 5xx) doesn't skip the others
+            items = _api(f"repos/{repo}/issues?{q}", token)
+        except (OSError, ValueError) as e:
+            print(f"check_request: gate: {repo}: {e}", file=sys.stderr)
+            continue
+        if any((item.get("pull_request") or {}).get("merged_at") for item in items):
+            return True
     return False
 
 
@@ -466,7 +470,7 @@ def gate(event_path: str, gate_path: str, now: dt.datetime | None = None) -> int
     internal = limited = False
     try:
         internal = is_internal(login, issue.get("author_association", ""), token)
-    except (OSError, ValueError, KeyError) as e:  # urllib's errors are OSErrors; search refuses flagged accounts
+    except (OSError, ValueError, KeyError) as e:  # urllib's errors are OSErrors
         print(f"check_request: gate: internal: {e}", file=sys.stderr)
     if not internal:
         try:

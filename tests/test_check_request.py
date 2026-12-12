@@ -392,3 +392,13 @@ def test_gate_still_limits_when_the_internal_check_fails(tmp_path, monkeypatch):
             return [{"number": 4}]
         return [answer(cr.ANSWERED)]
     assert gate_with(tmp_path, monkeypatch, responses) == {"internal": False, "limited": True}
+
+
+def test_gate_one_failing_repo_doesnt_skip_the_others(tmp_path, monkeypatch):
+    def responses(path):
+        if path.startswith("repos/wheelgap/wheelgap/issues?"):
+            raise OSError("HTTP Error 502")
+        if path.startswith("repos/wheelgap/tracker/issues?") and "state=closed" in path:
+            return [{"number": 3, "pull_request": {"merged_at": "2026-12-01T00:00:00Z"}}]
+        return []
+    assert gate_with(tmp_path, monkeypatch, responses) == {"internal": True, "limited": False}
