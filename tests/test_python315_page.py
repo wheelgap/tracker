@@ -1604,3 +1604,92 @@ def test_314t_method_counts_come_from_the_data():
     assert "other 2 original candidates are not counted" in out
     assert "115 projects" not in out
     assert "scripts/collect_python314t.py" in out
+
+
+def test_snapshot_diff_renders_fixed_newly_blocked_unchanged_and_card():
+    previous = sample()
+    previous["generated"] = "2026-12-01"
+    # pin/pandas is blocked by pandas 2.3.3 (fixed_in=3.1.2) in previous; big/works is unblocked; onnx/user-a stays blocked.
+    current = copy.deepcopy(previous)
+    current["generated"] = "2026-12-06"
+    # 1. Fixed project: pin/pandas becomes unblocked
+    current["projects"][3]["py315"] = dict(FINE)
+    current["projects"][3]["blockers"] = []
+    # 2. Newly blocked project: big/works becomes blocked
+    current["projects"][0]["py315"] = dict(ALL_FAIL)
+    current["projects"][0]["blockers"] = [blocker("numpy", "2.1.0", has_sdist=False)]
+    # 3. Unchanged projects: onnx/user-a remains blocked, win/only remains blocked
+
+    changes = [
+        {"repo": "pin/pandas", "date": "2026-12-04", "from": "blocked", "to": "installs"},
+        {"repo": "pin/pandas", "date": "2026-12-06", "from": "blocked", "to": "installs"},
+    ]
+
+    diff = page_mod.snapshot_diff(previous, current, changes)
+    assert [item["project"]["repo"] for item in diff["fixed"]] == ["pin/pandas"]
+    assert diff["fixed"][0]["fixed_date"] == "2026-12-04"
+    assert "pandas 2.3.3 -> 3.1.2" in diff["fixed"][0]["summary"]
+    assert [item["project"]["repo"] for item in diff["newly_blocked"]] == ["big/works"]
+    assert "numpy 2.1.0" in diff["newly_blocked"][0]["blockers_summary"]
+
+    out = page_mod.page(current, previous=previous, changes=changes)
+    section = out.split('<section aria-labelledby="since">')[1].split("</section>")[0]
+    assert "Fixed since 1 December 2026" in section
+    assert "pin/pandas" in section
+    assert "pandas 2.3.3 -&gt; 3.1.2" in section
+    assert "first seen fixed 4 December 2026" in section
+    assert "Newly blocked since 1 December 2026" in section
+    assert "big/works" in section
+    assert "numpy 2.1.0" in section
+    # Unchanged projects must not appear in either diff list
+    assert "onnx/user-a" not in section
+    assert "win/only" not in section
+
+    # Share card includes "1 fixed since launch" when N > 0
+    preview = page_mod.card(current, previous=previous, changes=changes)
+    assert "1 fixed since launch" in preview["lines"]
+    assert "1 fixed since launch." in preview["alt"]
+
+
+def test_snapshot_diff_omits_when_no_prior_or_zero_changes_and_escapes_html():
+    current = sample()
+    # No prior snapshot: no section, no "fixed since launch"
+    assert 'aria-labelledby="since"' not in page_mod.page(current)
+    assert all("fixed since launch" not in line for line in page_mod.card(current)["lines"])
+
+    # Identical previous snapshot (N == 0): no section, no "fixed since launch"
+    previous = copy.deepcopy(current)
+    previous["generated"] = "2026-12-01"
+    assert 'aria-labelledby="since"' not in page_mod.page(current, previous=previous)
+    assert all("fixed since launch" not in line for line in page_mod.card(current, previous=previous)["lines"])
+
+    # Escapes dynamic project name in fixed section
+    current["projects"][3]["py315"] = dict(FINE)
+    current["projects"][3]["blockers"] = []
+    current["projects"][3]["name"] = "<script>xss</script>"
+    out = page_mod.page(current, previous=previous)
+    assert "<script>xss</script>" not in out
+    assert "&lt;script&gt;xss&lt;/script&gt;" in out
+
+
+def test_build_reads_sidecar_previous_snapshot_and_updates_og_card(tmp_path):
+    previous = sample()
+    previous["generated"] = "2026-12-01"
+    current = copy.deepcopy(previous)
+    current["generated"] = "2026-12-06"
+    current["projects"][3]["py315"] = dict(FINE)
+    current["projects"][3]["blockers"] = []
+
+    (tmp_path / "python-3.15-previous.json").write_text(json.dumps(previous), encoding="utf-8")
+    current_path = tmp_path / "python-3.15-projects.json"
+    current_path.write_text(json.dumps(current), encoding="utf-8")
+
+    site = tmp_path / "site"
+    (site / "python-3.15").mkdir(parents=True)
+    (site / "python-3.15" / "og.png").write_bytes(b"png")
+
+    written = page_mod.build(current_path, site)
+    out = written.read_text(encoding="utf-8")
+    assert "Fixed since 1 December 2026" in out
+    assert "1 fixed since launch" in out
+    assert "first seen fixed 6 December 2026" in out
