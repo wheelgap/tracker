@@ -2436,12 +2436,13 @@ function shareCardPage({ result, fixes = null, clipboard = true, canShare = null
   const URL = { createObjectURL: () => "blob:card", revokeObjectURL: () => {} };
   const page = new Function(
     "$", "state", "drawCard", "navigator", "ClipboardItem", "URL", "status", "runCheck", "sortPythons", "NEWEST_PYTHON",
-    "pythonCard", "cardAlt", "cardFilename", "postTexts", "postLinks", "shareUrls", "setTimeout", "cardMeasure", "autoPick", "cardPythonName",
+    "pythonCard", "cardAlt", "cardFilename", "postTexts", "postLinks", "shareUrls", "repoPageUrl", "shareUrlsFor", "setTimeout", "cardMeasure", "autoPick", "cardPythonName",
     `let shareCard = null; let cardDownloadUrl = null;\n${canCopy}\n${render}\n${handlers.join("\n")}\nreturn renderShareCard;`,
   )(
     $, state, drawCard, navigator, ClipboardItem, URL, (text, error) => calls.push(["status", text, error]),
     () => calls.push(["runCheck", [...state.pythons]]), checkLogic.sortPythons, checkLogic.NEWEST_PYTHON, checkLogic.pythonCard,
-    checkLogic.cardAlt, checkLogic.cardFilename, checkLogic.postTexts, checkLogic.postLinks, checkLogic.shareUrls, () => {},
+    checkLogic.cardAlt, checkLogic.cardFilename, checkLogic.postTexts, checkLogic.postLinks, checkLogic.shareUrls,
+    checkLogic.repoPageUrl, checkLogic.shareUrlsFor, () => {},
     (text) => text.length * 18, // the canvas's measureText, stood in
     checkLogic.autoPick, checkLogic.cardPythonName,
   );
@@ -2558,6 +2559,25 @@ test("a blocked result draws its card, says it in the alt text, and fills the po
   assert.equal(calls[2][1].files[0].name, "wheelgap-o-r-python-3.15.png");
   assert.equal(calls[2][1].files[0].type, "image/png");
   assert.equal(calls[2][1].text, `${post} ${url}`);
+});
+
+test("a repo with a page of its own (r/index.json) posts that page, whose preview is its card (#340)", async () => {
+  const rows = [{ name: "numpy", version: "2.0", lookup: true, gaps: ["3.15 win-amd64"], unknown: [],
+    statuses: { "3.14 linux-x86_64": "wheel", "3.14 win-amd64": "wheel", "3.15 linux-x86_64": "wheel", "3.15 win-amd64": "source" } }];
+  const { renderShareCard, $, state, drawn } = shareCardPage({ result: cardBase(["3.14", "3.15"], rows) });
+  renderShareCard(); // before the manifest arrives: the posts point at the live-check link, as today
+  assert.match($("py-card-note").textContent, /each post links to this check, run again/);
+  assert.equal(new URL($("card-x").href).searchParams.get("url"),
+    "https://wheelgap.github.io/tracker/check/?repo=o/r&py=3.14,3.15&t=linux-x86_64,win-amd64");
+  state.repoPages = new Set(["o/r"]); // the manifest, loaded late by loadRepoPages()
+  renderShareCard();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match($("py-card-note").textContent, /each post links to this repo's page on the tracker, with the live check a click away/);
+  const url = "https://wheelgap.github.io/tracker/check/r/o/r/";
+  assert.equal(new URL($("card-x").href).searchParams.get("url"), url);
+  assert.equal(new URL($("card-bluesky").href).searchParams.get("text").endsWith(url), true);
+  assert.equal(drawn.length, 2); // the posts changed, so the card redraws (its key is the card and the posts)…
+  assert.deepEqual(drawn[1], drawn[0]); // …but it is the same card: only where it's shared from changed
 });
 
 test("the shared link keeps lock= when the file isn't the one the page picks by itself", () => {

@@ -7,7 +7,7 @@ import {
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks, knownUpstream, KNOWN_UPSTREAM_PATH,
   notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
-  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, directOnly,
+  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, shareUrlsFor, repoPageUrl, directOnly,
   CHECK_URL, droppedFiles, droppedPick, projectNameFromMetadata,
 } from "./check-logic.mjs";
 
@@ -71,6 +71,19 @@ function loadKnownUpstream() {
     })
     .catch(() => {});
 }
+// The repos with a page of their own under check/r/ (r/index.json, beside them: scripts/build_repo_cards.py): their
+// posts and shares point at the repo's page, whose preview is that repo's own card (#340). Fetched once; a failure
+// leaves today's live-check links.
+let repoPagesLoad = null;
+function loadRepoPages() {
+  repoPagesLoad ??= fetch(new URL("r/index.json", location.href))
+    .then((r) => (r.ok ? r.json() : []))
+    .then((repos) => {
+      state.repoPages = new Set(Array.isArray(repos) ? repos : []);
+      if (state.result && typeof renderShareCard === "function") renderShareCard(); // re-points the posts at the page
+    })
+    .catch(() => {});
+}
 const FIX_TEXT = {
   all: (f) => `→ ${f.text}`,
   some: (f) => `→ ${f.text}`,
@@ -115,7 +128,7 @@ const state = {
   repo: null, ref: null, root: null, plan: null, detected: null, projectName: null, lockfile: null, auto: false, fileNotice: null, pythons: [], platforms: [],
   pickContext: null, subfolderPick: null,
   result: null, fixes: null, gapWheels: null, fixesDone: false, python: null, platform: null, showAll: false, truncated: false, lab: {},
-  repos: {}, knownUpstream: null,
+  repos: {}, knownUpstream: null, repoPages: null,
   inputError: false, preset: null, armPreset: false, threadedCard: false,
   local: null, // a dropped file's check (#332): {input, name}, the file checked and its pyproject.toml's project name
 };
@@ -197,6 +210,7 @@ function onWorkerMessage({ data }) {
     state.repos = data.repos || {};
     state.fixesDone = true;
     loadKnownUpstream();
+    loadRepoPages();
     renderTable();
     if (typeof renderShareCard === "function") renderShareCard(); // its "newer release" line and the post's verb
   }
@@ -906,6 +920,7 @@ function renderShareCard() {
   }
   const card = pythonCard(r, repoName, state.fixes, cardMeasure, ranks, python);
   const drawn = card.kind === "blocked" || card.kind === "ready";
+  const repoPage = repoPageUrl(state.repoPages, state.repo); // the repo's own page, when it has one (#340)
   $("py-card").hidden = false;
   $("py-card-title").textContent = `On ${cardPythonName(card.python)}`;
   $("py-card-body").hidden = !drawn;
@@ -915,11 +930,13 @@ function renderShareCard() {
     ? `This check didn't include ${cardPythonName(card.python)}. Add it to see whether ${state.local ? state.local.name ?? "this project" : repoName} installs from wheels there, and get a card to share.`
     : drawn ? `${card.checked ? `${card.checked}. ` : ""}${state.local
       ? "Share it: each post links to this page, since a link can't check a file from your computer again."
-      : "Share it: each post links to this check, run again on the same Pythons and platforms."}` : card.note;
+      : repoPage
+        ? "Share it: each post links to this repo's page on the tracker, with the live check a click away."
+        : "Share it: each post links to this check, run again on the same Pythons and platforms."}` : card.note;
   if (!drawn) return;
   // As the badge's link: lock= only when the file isn't the one a visit with the repo alone would check.
   const defaultLock = state.plan && !state.local ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
-  const posts = postTexts(card, shareUrls(state.repo, r, defaultLock, card.python));
+  const posts = postTexts(card, shareUrlsFor(state.repoPages, state.repo, r, defaultLock, card.python));
   const links = postLinks(posts);
   $("card-x").href = links.x;
   $("card-bluesky").href = links.bluesky;

@@ -1,9 +1,9 @@
 """Link preview cards (og:image, 1280x640 PNG) for the Windows on ARM, free-threaded, Platform history and Python 3.15
 pages, for each project's page under python-3.15/p/ and each most-wanted package's page under python-3.15/most-wanted/,
-for the top-100 readiness grids (python-3.15/top-100, platforms/free-threaded/top-100 and
-platforms/windows-arm/top-100), and for the top 500 package pages (p/NAME/), from the same data
-and the same functions as the pages (each page module's card(), and build_python315_page.project_card()), so a card's
-numbers are the page's.
+for each repo's checker page under check/r/ (build_repo_cards.py, #340), for the top-100 readiness grids
+(python-3.15/top-100, platforms/free-threaded/top-100 and platforms/windows-arm/top-100), and for the top 500 package
+pages (p/NAME/), from the same data and the same functions as the pages (each page module's card(), and
+build_python315_page.project_card() / build_repo_cards.repo_card()), so a card's numbers are the page's.
 
     # The publish workflow's cards job: draw each card. Needs Pillow and the DejaVu fonts (the runner's
     # fonts-dejavu-core, or --fonts DIR with DejaVuSans.ttf, DejaVuSans-Bold.ttf, DejaVuSansMono.ttf and
@@ -34,11 +34,12 @@ import zlib
 from pathlib import Path
 
 if __package__:  # imported as scripts.share_cards (the tests)
-    from . import build_free_threaded, build_platform_history, build_python315_page, build_top100, build_windows_arm
+    from . import build_free_threaded, build_platform_history, build_python315_page, build_repo_cards, build_top100, build_windows_arm
 else:
     import build_free_threaded
     import build_platform_history
     import build_python315_page
+    import build_repo_cards
     import build_top100
     import build_windows_arm
 
@@ -107,6 +108,11 @@ def cards(
                 continue
             page = build_python315_page.project_url(project).removeprefix(build_python315_page.BASE).strip("/")
             makers[page] = lambda p=project: build_python315_page.project_card(data, p, ranks)
+        for project in data["projects"]:  # each repo's checker page, check/r/OWNER/NAME (#340), same rule
+            if project["repo"] in build_python315_page.NO_CARD:
+                continue
+            page = build_repo_cards.repo_url(project["repo"]).removeprefix(build_repo_cards.BASE).strip("/")
+            makers[page] = lambda p=project: build_repo_cards.repo_card(data, p, ranks)
     if coverage is not None:  # the top-100 readiness grids (build_top100.py), drawn from the same scan
         for grid in build_top100.GRIDS:
             makers[grid.page] = lambda grid=grid: build_top100.card(build_top100.load(coverage), grid)
