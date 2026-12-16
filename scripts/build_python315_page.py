@@ -281,6 +281,14 @@ def check(data: object) -> list[str]:
                 and n.get("why") in WHY
             ):
                 problems.append(f"not_counted[{i}] isn't a repo, stars and a known reason")
+    if "previous" in data:
+        prev = data["previous"]
+        if not isinstance(prev, dict):
+            problems.append("previous isn't a snapshot object")
+        elif "previous" in prev:
+            problems.append("previous cannot contain a nested previous snapshot")
+        else:
+            problems.extend(f"previous.{p}" for p in check(prev))
     return problems
 
 
@@ -339,6 +347,14 @@ def check_upstream(data: object) -> list[str]:
                 problems.append(f"repos[{name}] isn't a canonical package name")
             elif not (isinstance(repo, str) and GITHUB_OWNER.fullmatch(repo.split("/")[0]) and safe_repo(repo)):
                 problems.append(f"repos[{name}] isn't a GitHub OWNER/NAME")
+    if "previous" in data:
+        prev = data["previous"]
+        if not isinstance(prev, dict):
+            problems.append("previous isn't a snapshot object")
+        elif "previous" in prev:
+            problems.append("previous cannot contain a nested previous snapshot")
+        else:
+            problems.extend(f"previous.{p}" for p in check(prev))
     return problems
 
 
@@ -533,7 +549,7 @@ def lede(data: dict) -> str:
         "wheel, and version pins keep it out."
     )
 
-def card(data: dict) -> dict:
+def card(data: dict, previous: dict | None = None, changes: list[dict] | None = None) -> dict:
     """The page's link preview card, using the same numbers as the page."""
     n = numbers(data)
     name, many = top_blocker(data)
@@ -555,6 +571,11 @@ def card(data: dict) -> dict:
         first_line,
         f"{n['bump']:,} just need newer pins" + (f" · {name} alone blocks {many:,}" if many else ""),
     ]
+    prev = previous if previous is not None else (data.get("previous") if isinstance(data.get("previous"), dict) else None)
+    if prev is not None:
+        fixed_count = len(snapshot_diff(prev, data, changes)["fixed"])
+        if fixed_count > 0:
+            lines.append(f"{fixed_count:,} fixed since launch")
 
     return build_platform_pages.share_card(
         _page_url(data),
@@ -1080,15 +1101,161 @@ def area_page(data: dict, area: str) -> str:
     return _snapshot_page(data, title, title, summary, "".join(parts), f"{_page_url(data)}{area}/", "../../", None)
 
 
-def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozenset()) -> str:
+def load_previous(path: Path) -> dict | None:
+    """Load an optional previous snapshot sidecar; None when absent or unreadable so it never stops the page."""
+    if not path.is_file():
+        return None
+    try:
+        prev = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"::warning::build_python315_page: {path}: {error}; no previous snapshot", file=sys.stderr)
+        return None
+    if problems := check(prev):
+        print(f"::warning::build_python315_page: {path}: {'; '.join(problems[:5])}; no previous snapshot",
+              file=sys.stderr)  # fmt: skip
+        return None
+    return prev
+
+
+def _project_blocked(p: dict, field: str) -> bool:
+    return False in p[field].values()
+
+
+def _project_installs(p: dict, field: str) -> bool:
+    values = list(p[field].values())
+    return False not in values and True in values
+
+
+def _fix_summary(prev_p: dict, cur_p: dict) -> str:
+    """Summarize what changed for a project that moved from blocked to installing from wheels."""
+    parts = []
+    for b in _order(prev_p)[:3]:
+        if b.get("fixed_in"):
+            parts.append(f"{b['package']} {b['version']} -> {b['fixed_in']}")
+        else:
+            parts.append(f"{b['package']} {b['version']} unblocked")
+    rest = len(prev_p.get("blockers", [])) - len(parts)
+    if rest > 0:
+        parts.append(f"{rest} more")
+    if parts:
+        return "resolved " + _join(parts)
+    if prev_p.get("install") != cur_p.get("install"):
+        return f"updated from {prev_p['install']} to {cur_p['install']}"
+    return "all blocking dependencies now have wheels"
+
+
+def _first_seen_fixed(repo: str, current_date: str, changes: list[dict] | None) -> str:
+    """Earliest date the repo moved from blocked to installs in changes, or current_date when unknown."""
+    if changes:
+        key = repo.lower()
+        dates = [
+            c["date"]
+            for c in changes
+            if c.get("repo", "").lower() == key and c.get("from") == "blocked" and c.get("to") == "installs"
+        ]
+        if dates:
+            return min(dates)
+    return current_date
+
+
+def snapshot_diff(previous: dict | None, current: dict, changes: list[dict] | None = None) -> dict:
+    """Compare two compatible snapshots and return {"since", "fixed", "newly_blocked"}."""
+    if not previous:
+        return {"since": None, "fixed": [], "newly_blocked": []}
+    for key in ("python", "baselines", "targets"):
+        if previous.get(key) != current.get(key):
+            return {"since": None, "fixed": [], "newly_blocked": []}
+    prev_field = _outcome_field(previous)
+    cur_field = _outcome_field(current)
+    before = {p["repo"].lower(): p for p in previous["projects"]}
+    fixed = []
+    newly_blocked = []
+    for cur_p in current["projects"]:
+        prev_p = before.get(cur_p["repo"].lower())
+        if prev_p is None:
+            continue
+        was_blocked = _project_blocked(prev_p, prev_field)
+        was_installs = _project_installs(prev_p, prev_field)
+        now_blocked = _project_blocked(cur_p, cur_field)
+        now_installs = _project_installs(cur_p, cur_field)
+        if was_blocked and now_installs:
+            fixed.append({
+                "project": cur_p,
+                "previous": prev_p,
+                "summary": _fix_summary(prev_p, cur_p),
+                "fixed_date": _first_seen_fixed(cur_p["repo"], current["generated"], changes),
+            })
+        elif was_installs and now_blocked:
+            blockers = [f"{b['package']} {b['version']}" for b in _order(cur_p)[:3]]
+            rest = len(cur_p.get("blockers", [])) - len(blockers)
+            if rest > 0:
+                blockers.append(f"{rest} more")
+            newly_blocked.append({
+                "project": cur_p,
+                "previous": prev_p,
+                "blockers_summary": _join(blockers),
+            })
+    return {"since": previous["generated"], "fixed": fixed, "newly_blocked": newly_blocked}
+
+
+def _changes_section(data: dict, previous: dict | None, changes: list[dict] | None = None) -> str:
+    """Concise callout at the top of the page listing projects fixed or newly blocked since the prior snapshot."""
+    diff = snapshot_diff(previous, data, changes)
+    fixed = diff["fixed"]
+    newly_blocked = diff["newly_blocked"]
+    if not diff["since"] or (not fixed and not newly_blocked):
+        return ""
+    e = html.escape
+    since = _date(diff["since"])
+    parts = ['<section aria-labelledby="since">']
+    if fixed:
+        parts.append(f'<h2 id="since">Fixed since {e(since)}</h2>')
+        verb = "installs" if len(fixed) == 1 else "install"
+        parts.append(
+            f'<p>{_plural(len(fixed), "project", "projects")} now {verb} from prebuilt wheels on Python '
+            f'{e(data["python"])} since {e(since)}:</p><ul>'
+        )
+        for item in fixed:
+            p = item["project"]
+            parts.append(
+                f'<li>{_repo(p)} ({e(p["name"])}): {e(item["summary"])}; '
+                f'first seen fixed {e(_date(item["fixed_date"]))}.</li>'
+            )
+        parts.append("</ul>")
+    else:
+        parts.append(f'<h2 id="since">Changes since {e(since)}</h2>')
+    if newly_blocked:
+        parts.append(
+            f'<p><strong>Newly blocked since {e(since)}:</strong> '
+            f'{_plural(len(newly_blocked), "project", "projects")}.</p><ul>'
+        )
+        for item in newly_blocked:
+            p = item["project"]
+            parts.append(
+                f'<li>{_repo(p)} ({e(p["name"])}): blocked by {e(item["blockers_summary"])}.</li>'
+            )
+        parts.append("</ul>")
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def page(
+    data: dict,
+    preview: dict | None = None,
+    pages: frozenset[str] = frozenset(),
+    previous: dict | None = None,
+    changes: list[dict] | None = None,
+) -> str:
     """pages: the packages with a page of their own on the site (<site>/p/NAME/), to link."""
     e = html.escape
     summary = lede(data)
     n = numbers(data)
     name, many = top_blocker(data)
+    prev = previous if previous is not None else (data.get("previous") if isinstance(data.get("previous"), dict) else None)
     content = (
         '<!-- top-100:start --><!-- top-100:end -->'
-        f'<section aria-labelledby="blocked"><h2 id="blocked">Still blocked on Python {e(data["python"])}</h2>'
+        + _changes_section(data, prev, changes)
+        + f'<section aria-labelledby="blocked"><h2 id="blocked">Still blocked on Python {e(data["python"])}</h2>'
         f"<p>{n['blocked']:,} projects, {n['everywhere']:,} of them on all three platforms. <strong>Blocked by</strong> "
         "lists every package uv found no wheel for, each named in uv's own error and checked again with "
         f"<code>pip download --only-binary=:all:</code>. {_pills(data)}</p>"
@@ -1860,22 +2027,34 @@ def project_page(data: dict, p: dict, preview: dict | None = None, ranks: dict[s
 """
 
 
-def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
+def build(
+    data_path: Path,
+    site: Path,
+    coverage: Path | None = None,
+    previous: Path | None = None,
+) -> Path:
     """coverage: data/coverage.json, for the download ranks the project cards and posts order blockers by."""
     data = load(data_path)
     load_upstream(data_path.with_name(f"python-{data['python']}-upstream.json"))  # optional: {} when absent (#314)
+    changes = load_changes(data_path.with_name(f"python-{data['python']}-changes.json"))
+    if previous is not None:
+        previous_data = load(previous)
+    elif isinstance(data.get("previous"), dict):
+        previous_data = data["previous"]
+    else:
+        previous_data = load_previous(data_path.with_name(f"python-{data['python']}-previous.json"))
     ranks = load_ranks(coverage)
     out = site / _page_slug(data)
     out.mkdir(parents=True, exist_ok=True)
     # The link preview card, if share_cards.py installed one drawn from this data (see share_cards.install).
-    preview = card(data) if (out / "og.png").is_file() else None
+    preview = card(data, previous_data, changes) if (out / "og.png").is_file() else None
     # The package pages build_pages.py wrote, run first: a package in the lists links its page where it has one.
     names = {build_pages.canonical(b["package"]) for p in blocked(data) for b in p["blockers"]}
     pages = frozenset(n for n in names if (site / "p" / n / "index.html").is_file())
     path = out / "index.html"
-    path.write_text(page(data, preview, pages), encoding="utf-8")
+    path.write_text(page(data, preview, pages, previous_data, changes), encoding="utf-8")
     # The changes feed, from data/python-3.15-changes.json beside the data file when there is one (#316).
-    (out / "feed.xml").write_bytes(feed(data, load_changes(data_path.with_name(f"python-{data['python']}-changes.json"))))
+    (out / "feed.xml").write_bytes(feed(data, changes))
     wanted = out / "most-wanted"
     wanted.mkdir(exist_ok=True)
     wanted_preview = most_wanted_card(data) if (wanted / "og.png").is_file() else None
@@ -1905,7 +2084,12 @@ def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
-        sys.exit("usage: build_python315_page.py DATA_JSON SITE [COVERAGE_JSON]")
-    written = build(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) == 4 else None)
+    if len(sys.argv) not in (3, 4, 5):
+        sys.exit("usage: build_python315_page.py DATA_JSON SITE [COVERAGE_JSON] [PREVIOUS_JSON]")
+    written = build(
+        Path(sys.argv[1]),
+        Path(sys.argv[2]),
+        Path(sys.argv[3]) if len(sys.argv) >= 4 else None,
+        Path(sys.argv[4]) if len(sys.argv) == 5 else None,
+    )
     print(f"python-3.15: wrote {written}")
