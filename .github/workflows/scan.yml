@@ -449,6 +449,13 @@ jobs:
           if ! python3 scripts/build_python315_page.py data/python-3.15-projects.json _site data/coverage.json; then
             echo "::warning::build_python315_page failed, so the Python 3.15 projects page isn't published this time"
           fi
+          # A page of its own for each repo that snapshot checked, under check/r/OWNER/NAME/ (#340), so a shared
+          # checker link for one of them previews as that repo's own card: same data, same wording. After the share
+          # cards are installed (each page names its card only if it's in the site) and after the 3.15 pages it links:
+          # a failure warns and leaves the pages out, and the checker's share links fall back to the live-check form.
+          if ! python3 scripts/build_repo_cards.py data/python-3.15-projects.json _site data/coverage.json; then
+            echo "::warning::build_repo_cards failed, so the repo checker pages aren't published this time"
+          fi
           # Extra page, from the committed data/python-3.16.json (the scan job's Python 3.16 pass; this never fetches):
           # which top packages already ship Python 3.16 wheels. A malformed file warns and leaves it out.
           if ! python3 scripts/build_python316_page.py data/python-3.16.json _site; then

@@ -9,7 +9,7 @@ import {
   githubRepo, issueSearchUrl, knownUpstream, askUpstream,
 } from "../../site/check/check-logic.mjs";
 import {
-  NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardPythonName, cardAlt, postText, postTexts, xLength, shareUrls, postLinks, cardFilename, directOnly,
+  NEWEST_PYTHON, CARD, CARD_COLOURS, CARD_SUB_SIZE, NAVY, AMBER, CARD_ADDRESS, CHECK_URL, pythonCard, cardPythonName, cardAlt, postText, postTexts, xLength, shareUrls, shareUrlsFor, repoPageUrl, postLinks, cardFilename, directOnly,
   cardLayout,
 } from "../../site/check/check-logic.mjs";
 import { droppedFiles, droppedPick, MAX_DROP } from "../../site/check/check-logic.mjs";
@@ -1763,6 +1763,27 @@ test("the shared links: the same check first, lock= only when it isn't the file 
   assert.deepEqual(shareUrls({ owner: "o", name: "r", ref: null }, cardResult(), "uv.lock"), [
     `${CHECK_URL}?repo=o/r&py=3.14,3.15&t=linux-x86_64,macos-arm64,win-amd64`, `${CHECK_URL}?repo=o/r&py=3.15`, CHECK_URL,
   ]);
+});
+
+test("a repo with a page of its own shares that page first, so the preview is its card (#340)", () => {
+  const repo = { owner: "o", name: "r" };
+  const result = cardResult({ pythons: ["3.15"], platforms: ["linux-x86_64"] });
+  const pages = new Set(["o/r", "other/one"]);
+  assert.equal(repoPageUrl(pages, repo), `${CHECK_URL}r/o/r/`);
+  assert.equal(repoPageUrl(null, repo), null); // the manifest hasn't loaded yet
+  assert.equal(repoPageUrl(pages, { owner: "x", name: "y" }), null); // a repo without a page
+  assert.equal(repoPageUrl(pages, null), null); // a dropped file
+  const urls = shareUrlsFor(pages, repo, result, "uv.lock");
+  assert.equal(urls[0], `${CHECK_URL}r/o/r/`); // X takes this one, so the link previews as the repo's own card
+  assert.deepEqual(urls.slice(1), shareUrls(repo, result, "uv.lock")); // the live-check forms follow, unchanged
+  // Without the manifest — still loading, failed, or a repo not in it — today's links, exactly.
+  assert.deepEqual(shareUrlsFor(null, repo, result, "uv.lock"), shareUrls(repo, result, "uv.lock"));
+  assert.deepEqual(shareUrlsFor(new Set(["x/y"]), repo, result, "uv.lock"), shareUrls(repo, result, "uv.lock"));
+  // postTexts() keeps its shape: both posts carry the page's link, X's within its limit.
+  const posts = postTexts(pythonCard(result, "o/r"), urls);
+  assert.equal(posts.x.url, urls[0]);
+  assert.equal(posts.bluesky.url, urls[0]);
+  assert.ok(xLength(posts.x.text) + 1 + 23 <= 280, posts.x.text);
 });
 
 test("a free-threaded card names its Python as free-threaded Python 3.14 on the card, in its posts and in its notes", () => {

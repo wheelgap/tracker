@@ -1396,6 +1396,24 @@ export function shareUrls(repo, result, defaultLock = null, python = NEWEST_PYTH
   ])];
 }
 
+// The repo's own page under check/r/ (scripts/build_repo_cards.py writes one for every repo the Python 3.15 snapshot
+// checked), whose preview is that repo's own card where a live-check link previews the site's generic one (#340).
+// repoPages: the page manifest (check/r/index.json) as a Set of OWNER/NAME, or null while it loads: a repo not in
+// it has no page, and neither does a dropped file.
+export function repoPageUrl(repoPages, repo) {
+  if (!repo || !repoPages?.has(`${repo.owner}/${repo.name}`)) return null;
+  return `${CHECK_URL}r/${repo.owner}/${repo.name}/`;
+}
+
+// The links a post can carry, with the repo's own page first when it has one: the post then points there — the
+// preview is the repo's card, and the live check is the page's "Run it live" button — with today's live-check links
+// behind it, unchanged, for a repo without a page and for the shorter Bluesky forms postTexts() picks.
+export function shareUrlsFor(repoPages, repo, result, defaultLock = null, python = NEWEST_PYTHON) {
+  const urls = shareUrls(repo, result, defaultLock, python);
+  const page = repoPageUrl(repoPages, repo);
+  return page ? [page, ...urls] : urls;
+}
+
 // "Post on X" and "Post on Bluesky", from postTexts(): X takes the link on its own, Bluesky after the text.
 export function postLinks(posts) {
   const enc = encodeURIComponent;
