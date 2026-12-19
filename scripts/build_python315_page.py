@@ -1191,15 +1191,21 @@ def page(data: dict, preview: dict | None = None, pages: frozenset[str] = frozen
         from_repo_files = sum(
             p["install"].startswith(("pip install -", "pip install .")) for p in counted
         )
+        pinned = len(counted) - from_repo_files
+        not_counted = len(data.get("not_counted", []))
+
+        def plural(count: int, singular: str, plural_form: str) -> str:
+            return f"{count:,} {singular if count == 1 else plural_form}"
+
         method = (
             '<section aria-labelledby="method">'
             '<h2 id="method">How this was checked</h2>'
-            f'<p>This page counts {len(counted):,} projects rechecked from '
-            'the earlier Python 3.15 projects snapshot: '
-            f'{len(counted) - from_repo_files:,} pinned PyPI installations '
-            f'and {from_repo_files:,} repository dependency files. The '
-            f'other {len(data.get("not_counted", [])):,} original '
-            'candidates are not counted here.</p>'
+            f'<p>This page counts {plural(len(counted), "project", "projects")} '
+            'rechecked from the earlier Python 3.15 projects snapshot: '
+            f'{plural(pinned, "pinned PyPI installation", "pinned PyPI installations")} '
+            f'and {plural(from_repo_files, "repository dependency file", "repository dependency files")}. '
+            f'The other {plural(not_counted, "original candidate is", "original candidates are")} '
+            'not counted here.</p>'
             '<p>Wheel-only dependency resolution used uv with '
             '<code>--no-build</code> and <code>--python-platform</code> '
             'on Linux x86_64, macOS ARM64 and Windows x86_64. '

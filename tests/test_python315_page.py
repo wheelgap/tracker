@@ -1600,7 +1600,9 @@ def test_314t_method_counts_come_from_the_data():
     # sample(): 6 counted projects (5 pinned, 1 from repo files),
     # 2 not counted; no hard-coded 115/91/24/191.
     assert "counts 6 projects rechecked" in out
-    assert "5 pinned PyPI installations and 1 repository dependency files" in out
+    assert "5 pinned PyPI installations and 1 repository dependency file" in out
     assert "other 2 original candidates are not counted" in out
+    data["not_counted"] = data["not_counted"][:1]
+    assert "other 1 original candidate is not counted" in page_mod.page(data)
     assert "115 projects" not in out
     assert "scripts/collect_python314t.py" in out
