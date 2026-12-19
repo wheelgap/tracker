@@ -12,17 +12,19 @@ Standard library only. The issue comes from anyone, so everything in it is untru
 
 - `gate` (the only step with a token, read-only) works out whether the person is internal (owner, member,
   collaborator, or the author of a merged pull request in a wheelgap organization repository) and whether they
-  already had a request answered in the last 24 hours. It reads nothing from the issue's text.
+  already had a request answered in the last 24 hours. For an edit, it also gets the bot's last answer. It reads
+  nothing from the issue's text.
 - `check` parses the form, checks each field against a strict pattern, and runs wheelgap on one of a public
   GitHub repository (`gh:OWNER/NAME[@REF]`, which reads only its dependency files through GitHub's API), pasted
   requirements (only `name[extras] specifier ; marker` lines, rebuilt from those alone) or a pasted install log
   (`--from-log`). Nothing from the project is installed or run, wheelgap never runs as a shell command line (its
   arguments are a list), and the step has no token for anything to read. It writes OUT.json: the comment and labels.
-- `reply` reads OUT.json and posts it, with the job's `issues: write` token, on the event's issue only.
+- `reply` reads OUT.json and posts it, or updates the bot's answer, on the event's issue only.
 
 One answered request per person a day: an answer posted on any of their requests in the last 24 hours counts,
-whether that issue was opened or reopened, and a request that ended in an error doesn't. Internal requests get the
-`internal` label, so the count of outside requests stays honest, and aren't limited.
+whether that issue was opened or reopened. An edit doesn't count the same request's earlier answer against it.
+Errors don't count against the per-person limit. Internal requests are exempt from that limit.
+On any one request, at most three edits can start wheelgap in a rolling 24 hours.
 """
 
 from __future__ import annotations
@@ -46,6 +48,10 @@ INTERNAL = "internal"
 MARKER = "<!-- wheelgap-check-request v1 -->"
 # The second line of a reply: what kind it is. Only an answer counts toward the day's limit.
 ANSWERED, FAILED, LIMITED = "<!-- answered -->", "<!-- error -->", "<!-- limit -->"
+REPLIES = tuple(MARKER + "\n" + kind for kind in (ANSWERED, FAILED, LIMITED))
+MAX_EDITS = 3
+EDIT_NOTICE = ("\n\nThis request has used its three edit checks in 24 hours. The result above is unchanged. "
+               "Edit it again tomorrow to check the new inputs.")
 UPDATE = "<!-- update -->"  # the weekly re-check's short "what changed" comment
 STATE_RE = re.compile(r"^<!-- state:([A-Za-z0-9+/=]{1,30000}) -->$", re.MULTILINE)
 MAX_STATE = 20_000  # characters of the state line; an answer with more gaps than fit isn't re-checked
@@ -430,7 +436,19 @@ def state_gaps(state: dict) -> dict[str, dict]:
 
 
 def body_hash(body: str) -> str:
+    """Only the fields wheelgap reads. Changing the description of the problem doesn't change the check."""
+    fields = parse_form(body)
+    fields.pop("blocked", None)
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def _old_body_hash(body: str) -> str:
+    """Answers posted before the board handled edits hashed the entire issue body."""
     return hashlib.sha256((body or "").replace("\r\n", "\n").strip().encode()).hexdigest()
+
+
+def _matches(state: dict, body: str) -> bool:
+    return state.get("body") == body_hash(body) or state.get("body") == _old_body_hash(body)
 
 
 def encode_state(state: dict) -> str:
@@ -439,7 +457,7 @@ def encode_state(state: dict) -> str:
     return f"<!-- state:{data} -->"
 
 
-def decode_state(comment: str) -> dict | None:
+def _answer_state(comment: str) -> dict | None:
     m = STATE_RE.search((comment or "").replace("\r\n", "\n"))
     if not m:
         return None
@@ -447,8 +465,15 @@ def decode_state(comment: str) -> dict | None:
         state = json.loads(base64.b64decode(m.group(1), validate=True))
     except (ValueError, TypeError):
         return None
-    ok = isinstance(state, dict) and isinstance(state.get("g"), dict) and isinstance(state.get("t"), list)
-    return state if ok else None
+    return state if isinstance(state, dict) else None
+
+
+def decode_state(comment: str) -> dict | None:
+    """Only answers whose gaps fit in the comment can join the weekly queue."""
+    state = _answer_state(comment)
+    if state and isinstance(state.get("g"), dict) and isinstance(state.get("t"), list):
+        return state
+    return None
 
 
 def change_note(old: dict, new: dict, since: str) -> str | None:
@@ -487,18 +512,26 @@ FOOTER = (
 
 
 def reply_for_result(p: dict, code: int, out: str, err: str, request: str | None = None,
-                     today: str | None = None, gaps: dict | None = None) -> str:
-    """The comment for a finished wheelgap run. `request` is the issue's body: an answer then carries the state the
-    weekly re-check compares with (the body's hash, the date and the gaps: `gaps`, or the table's) and says it will
-    be re-checked, unless the state is too big for a comment."""
+                     today: str | None = None, gaps: dict | None = None, edited: str | None = None,
+                     edits: list[str] | None = None) -> str:
+    """An answer stores the input hash and, after a request edit, the time it was answered for the daily limit.
+    If the gaps fit, it also stores them and promises weekly re-checks."""
     if code in (0, 1) and out.strip():
         today = today or dt.date.today().isoformat()
         head = MARKER + "\n" + ANSWERED
         state_line = ""
+        recheck = False
         if request is not None:
-            state_line = encode_state(make_state(request, today, table_gaps(out) if gaps is None else gaps))
-            if len(state_line) > MAX_STATE:
-                state_line = ""
+            state = make_state(request, today, table_gaps(out) if gaps is None else gaps)
+            if edited:
+                state["edited"] = edited
+            if edits:
+                state["edits"] = edits
+            state_line = encode_state(state)
+            recheck = len(state_line) <= MAX_STATE
+            if not recheck:
+                # Keep the input hash and the limit's clock even when the gaps won't fit.
+                state_line = encode_state({k: v for k, v in state.items() if k not in ("g", "t")})
         parts = [head + ("\n" + state_line if state_line else "")]
         body = _cut(quiet_mentions(out.strip()), MAX_BODY - len(state_line))  # quieted first: it adds characters
         parts.append(f"On {today} I checked {describe(p)}.")
@@ -511,10 +544,10 @@ def reply_for_result(p: dict, code: int, out: str, err: str, request: str | None
             parts.append("To catch the next one before it reaches an install, this CI step fails when a dependency "
                          "would build from source:\n\n" + snippet)
         parts.append(f"To run the same check yourself:\n\n```\n{run_yourself(p)}\n```")
-        if state_line:
+        if recheck:
             parts.append("I re-check open requests every Monday: this answer is kept up to date, and I comment here "
-                         "when a gap closes or a new one opens. Close the issue to stop. Editing the request stops "
-                         "the re-checks too: for a different check, open a new request.")
+                         "when a gap closes or a new one opens. Editing the request's inputs runs the check again "
+                         "and updates this answer up to three times in 24 hours. Close the issue to stop.")
     else:
         parts = [MARKER + "\n" + FAILED]
         lines = [line for line in err.strip().split("\n") if line.startswith("wheelgap: error")] or \
@@ -526,22 +559,24 @@ def reply_for_result(p: dict, code: int, out: str, err: str, request: str | None
             parts.append("It reads the install's own lines: pip's or uv's output from the `pip install` or "
                          "`uv sync` step, including where it built packages and the line saying it finished. A log "
                          "longer than an issue allows can be cut down to that step.")
-        parts.append("If that's a problem with the request, open a new one with it fixed (a request that ends in an "
-                     "error doesn't count toward the day's limit). If it looks like a wheelgap bug, reply here.")
+        parts.append("Edit the request to correct its inputs. A request that ends in an error doesn't count toward "
+                     "the per-person limit. This run still counts toward the three edit checks if you edited the request. "
+                     "If it looks like a wheelgap bug, reply here.")
     parts.append(FOOTER)
     return quiet_mentions("\n\n".join(parts))
 
 
 def reply_for_error(message: str) -> str:
     return quiet_mentions("\n\n".join([MARKER + "\n" + FAILED, f"I couldn't run this check: {message}",
-                                       "Open a new request with that fixed and it runs again.", FOOTER]))
+                                       "Edit the request to fix that and it runs again.", FOOTER]))
 
 
-def reply_for_limit() -> str:
+def reply_for_limit(edit: bool = False) -> str:
+    retry = "Edit it again tomorrow." if edit else "Close and reopen this issue tomorrow and it runs then."
     return "\n\n".join([
         MARKER + "\n" + LIMITED,
         "There's a limit of one answered check request per person a day, and one of yours was answered in the last "
-        "24 hours. Close and reopen this issue tomorrow and it runs then.",
+        "24 hours. " + retry,
         FOOTER,
     ])
 
@@ -565,21 +600,29 @@ def _iso(t: dt.datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def answered_since(login: str, since: dt.datetime, token: str) -> int:
+def answered_since(login: str, since: dt.datetime, token: str, exclude: int | None = None) -> int:
     """How many of this person's requests the board answered after `since`. Lists their issues (not search, whose
     index lags) and counts the bot's answers on each, so a reopened issue's earlier answer counts too."""
     q = urllib.parse.urlencode({"creator": login, "labels": LABEL, "state": "all", "since": _iso(since),
                                 "per_page": 100})
     count = 0
     for issue in _api(f"repos/{REPO}/issues?{q}", token):
+        if int(issue["number"]) == exclude:
+            continue
         cq = urllib.parse.urlencode({"since": _iso(since), "per_page": 100})
         for c in _api(f"repos/{REPO}/issues/{int(issue['number'])}/comments?{cq}", token):
             body = c.get("body") or ""
-            # created, not updated: the weekly re-check edits old answers, and that isn't a new one
-            if ((c.get("user") or {}).get("login") == BOT and body.startswith(MARKER + "\n" + ANSWERED)
-                    and (c.get("created_at") or "") >= _iso(since)):
+            # A later error must neither erase nor extend the last successful answer's clock.
+            if ((c.get("user") or {}).get("login") == BOT and body.startswith(REPLIES)
+                    and _last_success(c) >= _iso(since)):
                 count += 1
     return count
+
+
+def _last_success(comment: dict) -> str:
+    body = comment.get("body") or ""
+    created = comment.get("created_at") if body.startswith(MARKER + "\n" + ANSWERED) else ""
+    return max(created or "", (_answer_state(body) or {}).get("edited") or "")
 
 
 # The wheelgap organization's repositories, for "has a merged pull request".
@@ -604,10 +647,25 @@ def is_internal(login: str, association: str, token: str) -> bool:
     return False
 
 
+def _bot_answer(number: int, token: str) -> dict | None:
+    """The last editable bot reply, including errors and limits but never weekly notes."""
+    answer = None
+    for page in range(1, 4):
+        batch = _api(f"repos/{REPO}/issues/{number}/comments?per_page=100&page={page}", token)
+        for c in batch:
+            if ((c.get("user") or {}).get("login") == BOT
+                    and (c.get("body") or "").startswith(REPLIES)):
+                answer = c
+        if len(batch) < 100:
+            break
+    return answer
+
+
 def gate(event_path: str, gate_path: str, now: dt.datetime | None = None) -> int:
-    """Write {"internal", "limited"} for the event's issue. Fails open (not internal, not limited) if GitHub's
-    API refuses, so a request still gets an answer."""
-    issue = json.loads(Path(event_path).read_text(encoding="utf-8"))["issue"]
+    """Write the day's limit and, for edits, the answer to update. Don't risk a second answer if lookup fails."""
+    event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    issue = event["issue"]
+    edit = int(issue["number"]) if event.get("action") == "edited" else None
     login = issue["user"]["login"]
     token = os.environ["GH_TOKEN"]
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -618,32 +676,100 @@ def gate(event_path: str, gate_path: str, now: dt.datetime | None = None) -> int
         print(f"check_request: gate: internal: {e}", file=sys.stderr)
     if not internal:
         try:
-            limited = answered_since(login, now - dt.timedelta(hours=24), token) > 0
+            limited = answered_since(login, now - dt.timedelta(hours=24), token, exclude=edit) > 0
         except (OSError, ValueError, KeyError) as e:
             print(f"check_request: gate: limit: {e}", file=sys.stderr)
     print(f"check_request: gate: {login} ({issue.get('author_association')}): internal={internal} limited={limited}",
           file=sys.stderr)
-    Path(gate_path).write_text(json.dumps({"internal": internal, "limited": limited}), encoding="utf-8")
+    result = {"internal": internal, "limited": limited}
+    if edit is not None:
+        try:
+            answer = _bot_answer(edit, token)
+        except (OSError, ValueError, KeyError):
+            print(f"check_request: gate: #{edit}: reply lookup failed, edit not checked. Retry the job.",
+                  file=sys.stderr)
+            raise
+        result["now"] = _iso(now)
+        if answer:
+            result["answer"] = {"id": answer["id"], "body": answer["body"], "edited": _last_success(answer)}
+            since = _iso(now - dt.timedelta(hours=24))
+            state = _answer_state(answer["body"]) or {}
+            result["edits"] = [t for t in state.get("edits", []) if t > since][-MAX_EDITS:]
+    Path(gate_path).write_text(json.dumps(result), encoding="utf-8")
     return 0
 
 
-def check(event_path: str, gate_path: str, out_path: str, wheelgap: list[str] | None = None) -> int:
-    issue = json.loads(Path(event_path).read_text(encoding="utf-8"))["issue"]
-    g = json.loads(Path(gate_path).read_text(encoding="utf-8")) if gate_path else {}
-    labels = [INTERNAL] if g.get("internal") is True else []
+def _comment(event: dict, g: dict, wheelgap: list[str] | None) -> str | None:
+    body = event["issue"].get("body") or ""
+    edit = event.get("action") == "edited"
+    edits = list(g.get("edits", []))
+    if edit:
+        old = g.get("answer", {}).get("body", "")
+        state = _answer_state(old)
+        previous = event.get("changes", {}).get("body", {}).get("from")
+        if state and _matches(state, body):
+            return None
+        if previous is not None and body_hash(previous) == body_hash(body):
+            # A free-text edit on a pre-edit answer: migrate only its hash so Monday still finds it.
+            if state and state.get("body") == _old_body_hash(previous):
+                state["body"] = body_hash(body)
+                return STATE_RE.sub(lambda m: encode_state(state), old.replace("\r\n", "\n"), count=1)
+            # A previous edit can still be pending. If there's a saved hash, trust it over the event's diff.
+            if not state or not state.get("body"):
+                return None
+        if len(edits) >= MAX_EDITS:
+            return None if old.endswith(EDIT_NOTICE) else old + EDIT_NOTICE
     if g.get("limited") is True:
-        comment = reply_for_limit()
+        comment = reply_for_limit(edit)
     else:
         try:
-            p = plan(parse_form(issue.get("body") or ""))
+            p = plan(parse_form(body))
         except RequestError as e:
             comment = reply_for_error(str(e))
         else:
+            if edit:
+                edits.append(g["now"])
             code, out, err = run_wheelgap(p, wheelgap or ["uvx", "--quiet", "--from", WHEELGAP_FROM, "wheelgap"])
-            comment = reply_for_result(p, code, out, err, request=issue.get("body") or "")
-    Path(out_path).write_text(json.dumps({"issue": issue["number"], "comment": comment, "labels": labels}),
-                              encoding="utf-8")
+            comment = reply_for_result(p, code, out, err, request=body, edited=g.get("now"), edits=edits)
+    if edit and not comment.startswith(MARKER + "\n" + ANSWERED):
+        # Keep both clocks when replacing a successful answer with an error or limit.
+        clocks = {"edited": g.get("answer", {}).get("edited", ""), "edits": edits}
+        comment = comment.replace("\n\n", "\n" + encode_state(clocks) + "\n\n", 1)
+    return comment
+
+
+def check(event_path: str, gate_path: str, out_path: str, wheelgap: list[str] | None = None) -> int:
+    event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    g = json.loads(Path(gate_path).read_text(encoding="utf-8")) if gate_path else {}
+    labels = [INTERNAL] if g.get("internal") is True else []
+    comment = _comment(event, g, wheelgap)
+    data = {"issue": event["issue"]["number"], "comment": comment, "labels": labels}
+    if g.get("answer") and comment:
+        data["comment_id"] = g["answer"]["id"]
+        data["input_hash"] = body_hash(event["issue"].get("body") or "")
+    Path(out_path).write_text(json.dumps(data), encoding="utf-8")
     return 0
+
+
+def _open_answer(number: int, comment_id: int, token: str, comment: str, *, input_hash: str | None = None) -> str | None:
+    """Before a PATCH, verify the bot's answer and don't overwrite a more recent edit with a stale result."""
+    old = _api(f"repos/{REPO}/issues/comments/{comment_id}", token)
+    issue = _api(f"repos/{REPO}/issues/{number}", token)
+    old_body = (old.get("body") or "").replace("\r\n", "\n")
+    state = _answer_state(comment)
+    expected = (state or {}).get("body") if not comment.endswith(EDIT_NOTICE) else None
+    live_hash = body_hash(issue.get("body") or "")
+    if ((old.get("user") or {}).get("login") != BOT
+            or not old_body.startswith(REPLIES if input_hash else MARKER + "\n" + ANSWERED)
+            or not str(old.get("issue_url", "")).endswith(f"/repos/{REPO}/issues/{number}")
+            or issue.get("state") != "open"
+            or LABEL not in [label.get("name") for label in issue.get("labels", [])]
+            or (expected and expected != live_hash)
+            or (input_hash and input_hash != live_hash)
+            or (comment.endswith(EDIT_NOTICE) and comment != old_body + EDIT_NOTICE)):
+        print(f"check_request: #{number}: not an open request's current answer", file=sys.stderr)
+        return None
+    return old_body
 
 
 def reply(out_path: str) -> int:
@@ -651,13 +777,22 @@ def reply(out_path: str) -> int:
     number = int(data["issue"])
     if number != int(os.environ["ISSUE_NUMBER"]):
         raise SystemExit("refusing a reply for another issue")
+    if data["comment"] is None:
+        return 0
     comment = str(data["comment"])
     if not comment.startswith(MARKER):
         raise SystemExit("refusing a comment without the board's marker")
     token = os.environ["GH_TOKEN"]
     if len(comment) > 65_000:
         raise SystemExit("refusing a comment longer than GitHub allows")
-    _api(f"repos/{REPO}/issues/{number}/comments", token, "POST", {"body": comment})
+    if "comment_id" in data:
+        comment_id = int(data["comment_id"])
+        if not comment.startswith(REPLIES) or not _open_answer(
+                number, comment_id, token, comment, input_hash=data.get("input_hash")):
+            return 0
+        _api(f"repos/{REPO}/issues/comments/{comment_id}", token, "PATCH", {"body": comment})
+    else:
+        _api(f"repos/{REPO}/issues/{number}/comments", token, "POST", {"body": comment})
     labels = [label for label in data.get("labels", []) if label == INTERNAL]
     if labels:
         _api(f"repos/{REPO}/issues/{number}/labels", token, "POST", {"labels": labels})
@@ -669,15 +804,8 @@ def reply(out_path: str) -> int:
 # answer and comments on what changed, after checking the answer is the bot's, on that open request.
 
 
-def _bot_answer(comments: list[dict]) -> dict | None:
-    answers = [c for c in comments if (c.get("user") or {}).get("login") == BOT
-               and (c.get("body") or "").startswith(MARKER + "\n" + ANSWERED)]
-    return answers[-1] if answers else None
-
-
 def recheck_list(out_path: str) -> int:
-    """Open requests whose answer has state and whose body is unchanged since (an edited request would be a new
-    check without the day's limit), least recently checked first, at most MAX_RECHECKS."""
+    """Open requests whose answers match their inputs, least recently checked first, at most MAX_RECHECKS."""
     token = os.environ["GH_TOKEN"]
     items = []
     for page in range(1, 4):
@@ -686,18 +814,13 @@ def recheck_list(out_path: str) -> int:
         for issue in issues:
             if issue.get("pull_request"):
                 continue
-            comments = []
-            for cpage in range(1, 4):
-                batch = _api(f"repos/{REPO}/issues/{int(issue['number'])}/comments?per_page=100&page={cpage}", token)
-                comments += batch
-                if len(batch) < 100:
-                    break
-            answer = _bot_answer(comments)
+            answer = _bot_answer(int(issue["number"]), token)
             state = decode_state(answer["body"]) if answer else None
-            if not state or state.get("body") != body_hash(issue.get("body") or ""):
+            body = issue.get("body") or ""
+            if not state or not _matches(state, body):
                 continue
             items.append({"issue": int(issue["number"]), "comment_id": int(answer["id"]),
-                          "body": issue.get("body") or "", "state": state})
+                          "body": body, "state": state})
         if len(issues) < 100:
             break
     # Least recently tried first: a request whose re-check keeps failing goes to the back, not the front.
@@ -742,7 +865,8 @@ def recheck_run(list_path: str, out_path: str, wheelgap: list[str] | None = None
                   file=sys.stderr)
             results.append(tried)
         else:
-            comment = reply_for_result(p, code, out, err, request=item["body"], today=today, gaps=new)
+            comment = reply_for_result(p, code, out, err, request=item["body"], today=today, gaps=new,
+                                       edited=item["state"].get("edited"), edits=item["state"].get("edits"))
             note = change_note(old, new, str(item["state"].get("checked", "")))
             results.append({"issue": item["issue"], "comment_id": item["comment_id"], "comment": comment,
                             "note": note})
@@ -767,15 +891,8 @@ def recheck_post(out_path: str) -> int:
             print(f"check_request: recheck-post: #{number}: refusing the note", file=sys.stderr)
             continue
         try:
-            old = _api(f"repos/{REPO}/issues/comments/{comment_id}", token)
-            issue = _api(f"repos/{REPO}/issues/{number}", token)
-            old_body = (old.get("body") or "").replace("\r\n", "\n")
-            if ((old.get("user") or {}).get("login") != BOT
-                    or not old_body.startswith(MARKER + "\n" + ANSWERED)
-                    or not str(old.get("issue_url", "")).endswith(f"/repos/{REPO}/issues/{number}")
-                    or issue.get("state") != "open"
-                    or LABEL not in [label.get("name") for label in issue.get("labels", [])]):
-                print(f"check_request: recheck-post: #{number}: not an open request's answer", file=sys.stderr)
+            old_body = _open_answer(number, comment_id, token, comment)
+            if old_body is None:
                 continue
             if tried is not None:
                 # Only the state changes: the try's date, so the request goes to the back of the queue.
