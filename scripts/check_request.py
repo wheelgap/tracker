@@ -62,6 +62,7 @@ WHEELGAP_FROM = f"git+https://github.com/wheelgap/wheelgap@{WHEELGAP_COMMIT}"
 RUN_YOURSELF = "uvx --from git+https://github.com/wheelgap/wheelgap wheelgap"
 ACTION_REF = "wheelgap/wheelgap@v0.19.0"
 DEFAULT_PYTHON = "3.15"
+MAX_PYTHONS = 3
 DEFAULT_TARGETS = ("linux-x86_64", "linux-aarch64", "musl-x86_64", "win-amd64")
 MAX_TARGETS = 8
 MAX_PASTE = 60_000  # characters; an issue body holds 65,536
@@ -170,10 +171,15 @@ def parse_repo(text: str) -> str:
 
 
 def parse_python(text: str | None) -> str:
-    text = (text or DEFAULT_PYTHON).strip().strip("`")
-    if not PYTHON_RE.fullmatch(text):
-        raise RequestError("Python should be a version like `3.15` or `3.14t`.")
-    return text
+    """One version, or a comma-separated list of up to MAX_PYTHONS, as the comma-joined string `-p` takes."""
+    versions = [v.strip().strip("`") for v in (text or DEFAULT_PYTHON).split(",")]
+    versions = list(dict.fromkeys(versions))
+    if len(versions) > MAX_PYTHONS or not all(PYTHON_RE.fullmatch(v) for v in versions):
+        raise RequestError(
+            f"Python should be a version like `3.15` or `3.14t`, or a comma-separated list of up to "
+            f"{MAX_PYTHONS} of them, like `3.14, 3.15`."
+        )
+    return ",".join(versions)
 
 
 def parse_targets(text: str | None) -> list[str]:
@@ -334,7 +340,7 @@ def wheelgap_notes(err: str) -> str:
 
 def describe(p: dict) -> str:
     what = {"repo": f"`{p['value']}`", "requirements": "the pasted requirements", "log": "the pasted install log"}
-    return f"{what[p['kind']]} on Python {p['python']} for {', '.join(p['targets'])}"
+    return f"{what[p['kind']]} on Python {p['python'].replace(',', ', ')} for {', '.join(p['targets'])}"
 
 
 def checked_source(markdown: str) -> str | None:

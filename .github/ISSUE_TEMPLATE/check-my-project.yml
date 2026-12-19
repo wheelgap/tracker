@@ -29,7 +29,7 @@ body:
     id: python
     attributes:
       label: Python
-      description: The Python version you install on.
+      description: "The Python version you install on, or a comma-separated list of up to 3, like `3.14, 3.15`."
       value: "3.15"
   - type: input
     id: targets

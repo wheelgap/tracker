@@ -76,7 +76,9 @@ def test_targets_and_python():
         "linux-x86_64", "win-amd64", "linux/arm64"]
     assert cr.parse_python(None) == "3.15"
     assert cr.parse_python("3.14t") == "3.14t"
-    for bad in ("2.7", "3.15 --index-url x", "latest"):
+    assert cr.parse_python("3.14, 3.15") == "3.14,3.15"
+    assert cr.parse_python("3.15, 3.15t, 3.15") == "3.15,3.15t"
+    for bad in ("2.7", "3.15 --index-url x", "latest", "3.14, latest", "3.12, 3.13, 3.14, 3.15"):
         with pytest.raises(cr.RequestError):
             cr.parse_python(bad)
     for bad in ("linux-x86_64,--offline", "a b c d e f g h i", "Linux;x"):
@@ -127,6 +129,15 @@ def test_plan_needs_exactly_one_input():
     assert p == {"kind": "repo", "value": "psf/requests", "python": "3.15", "targets": ["linux-x86_64", "win-amd64"]}
     assert cr.wheelgap_args(p, None) == [
         "gh:psf/requests", "-p", "3.15", "-t", "linux-x86_64,win-amd64", "--markdown", "--fix"]
+
+
+def test_plan_with_several_pythons():
+    p = cr.plan(cr.parse_form(form(repo="psf/requests", python="3.14, 3.15")))
+    assert p["python"] == "3.14,3.15"
+    assert cr.wheelgap_args(p, None)[1:3] == ["-p", "3.14,3.15"]
+    assert cr.describe(p) == "`psf/requests` on Python 3.14, 3.15 for linux-x86_64, win-amd64"
+    assert "-p 3.14,3.15" in cr.run_yourself(p)
+    assert "args: uv.lock -p 3.14,3.15 -t linux-x86_64,win-amd64" in cr.action_snippet(p, "uv.lock")
 
 
 def test_wheelgap_args_for_pastes(tmp_path):
