@@ -483,6 +483,6 @@ def test_page_names_the_sdist_only_reason():
     way = data["projects"][1]["split"][0]["way_out"][0]
     way.update(kind="none", version=None, reason="sdist_only")
     out = build_lockdown_page.page(data)
-    assert "no fix (publishes only its sdist: no wheel for any Python)" in out
+    assert "no fix (the release publishes only its sdist: no wheel for any Python or platform)" in out
     way["reason"] = "some_future_reason"
     assert "no fix (none known)" in build_lockdown_page.page(data)
