@@ -347,14 +347,6 @@ def check_upstream(data: object) -> list[str]:
                 problems.append(f"repos[{name}] isn't a canonical package name")
             elif not (isinstance(repo, str) and GITHUB_OWNER.fullmatch(repo.split("/")[0]) and safe_repo(repo)):
                 problems.append(f"repos[{name}] isn't a GitHub OWNER/NAME")
-    if "previous" in data:
-        prev = data["previous"]
-        if not isinstance(prev, dict):
-            problems.append("previous isn't a snapshot object")
-        elif "previous" in prev:
-            problems.append("previous cannot contain a nested previous snapshot")
-        else:
-            problems.extend(f"previous.{p}" for p in check(prev))
     return problems
 
 
@@ -572,10 +564,9 @@ def card(data: dict, previous: dict | None = None, changes: list[dict] | None = 
         f"{n['bump']:,} just need newer pins" + (f" · {name} alone blocks {many:,}" if many else ""),
     ]
     prev = previous if previous is not None else (data.get("previous") if isinstance(data.get("previous"), dict) else None)
-    if prev is not None:
-        fixed_count = len(snapshot_diff(prev, data, changes)["fixed"])
-        if fixed_count > 0:
-            lines.append(f"{fixed_count:,} fixed since launch")
+    fixed_count = len(snapshot_diff(prev, data, changes)["fixed"])
+    if fixed_count > 0:
+        lines.append(f"{fixed_count:,} fixed since launch")
 
     return build_platform_pages.share_card(
         _page_url(data),
@@ -1131,7 +1122,7 @@ def _fix_summary(prev_p: dict, cur_p: dict) -> str:
     parts = []
     for b in _order(prev_p)[:3]:
         if b.get("fixed_in"):
-            parts.append(f"{b['package']} {b['version']} -> {b['fixed_in']}")
+            parts.append(f"{b['package']} {b['version']} (fixed in {b['fixed_in']})")
         else:
             parts.append(f"{b['package']} {b['version']} unblocked")
     rest = len(prev_p.get("blockers", [])) - len(parts)
@@ -1144,46 +1135,42 @@ def _fix_summary(prev_p: dict, cur_p: dict) -> str:
     return "all blocking dependencies now have wheels"
 
 
-def _first_seen_fixed(repo: str, current_date: str, changes: list[dict] | None) -> str:
-    """Earliest date the repo moved from blocked to installs in changes, or current_date when unknown."""
-    if changes:
-        key = repo.lower()
-        dates = [
-            c["date"]
-            for c in changes
-            if c.get("repo", "").lower() == key and c.get("from") == "blocked" and c.get("to") == "installs"
-        ]
-        if dates:
-            return min(dates)
-    return current_date
-
-
 def snapshot_diff(previous: dict | None, current: dict, changes: list[dict] | None = None) -> dict:
-    """Compare two compatible snapshots and return {"since", "fixed", "newly_blocked"}."""
-    if not previous:
-        return {"since": None, "fixed": [], "newly_blocked": []}
-    for key in ("python", "baselines", "targets"):
-        if previous.get(key) != current.get(key):
-            return {"since": None, "fixed": [], "newly_blocked": []}
-    prev_field = _outcome_field(previous)
+    """Compare current against the previous snapshot and cumulative changes history.
+
+    `fixed` includes every project currently installing from wheels that either went from blocked to installs in
+    `changes` (since launch, so older fixes never drop off) or was blocked in `previous`. `newly_blocked` compares
+    `current` against `previous`.
+    """
+    compatible = bool(previous) and all(
+        previous.get(key) == current.get(key) for key in ("python", "baselines", "targets")
+    )
+    prev_field = _outcome_field(previous) if compatible else None
+    before = {p["repo"].lower(): p for p in previous["projects"]} if compatible else {}
     cur_field = _outcome_field(current)
-    before = {p["repo"].lower(): p for p in previous["projects"]}
+    fixed_dates: dict[str, str] = {}
+    if changes:
+        for c in changes:
+            if c.get("from") == "blocked" and c.get("to") == "installs":
+                key = c.get("repo", "").lower()
+                day = c["date"]
+                if key not in fixed_dates or day < fixed_dates[key]:
+                    fixed_dates[key] = day
     fixed = []
     newly_blocked = []
     for cur_p in current["projects"]:
-        prev_p = before.get(cur_p["repo"].lower())
-        if prev_p is None:
-            continue
-        was_blocked = _project_blocked(prev_p, prev_field)
-        was_installs = _project_installs(prev_p, prev_field)
+        key = cur_p["repo"].lower()
+        prev_p = before.get(key)
+        was_blocked = prev_p is not None and _project_blocked(prev_p, prev_field)
+        was_installs = prev_p is not None and _project_installs(prev_p, prev_field)
         now_blocked = _project_blocked(cur_p, cur_field)
         now_installs = _project_installs(cur_p, cur_field)
-        if was_blocked and now_installs:
+        if now_installs and (key in fixed_dates or was_blocked):
             fixed.append({
                 "project": cur_p,
                 "previous": prev_p,
-                "summary": _fix_summary(prev_p, cur_p),
-                "fixed_date": _first_seen_fixed(cur_p["repo"], current["generated"], changes),
+                "summary": _fix_summary(prev_p, cur_p) if was_blocked else "now installs from wheels",
+                "fixed_date": fixed_dates.get(key, current["generated"]),
             })
         elif was_installs and now_blocked:
             blockers = [f"{b['package']} {b['version']}" for b in _order(cur_p)[:3]]
@@ -1195,9 +1182,17 @@ def snapshot_diff(previous: dict | None, current: dict, changes: list[dict] | No
                 "previous": prev_p,
                 "blockers_summary": _join(blockers),
             })
-    return {"since": previous["generated"], "fixed": fixed, "newly_blocked": newly_blocked}
+    since_candidates = []
+    if compatible:
+        since_candidates.append(previous["generated"])
+    if changes:
+        since_candidates.extend(c["date"] for c in changes if isinstance(c.get("date"), str))
+    since = min(since_candidates) if since_candidates else None
+    return {"since": since, "fixed": fixed, "newly_blocked": newly_blocked}
 
 
+# Note: stays inactive in production until #316's weekly refresh lands (no workflow passes --keep-previous or commits
+# python-3.15-previous.json / python-3.15-changes.json yet).
 def _changes_section(data: dict, previous: dict | None, changes: list[dict] | None = None) -> str:
     """Concise callout at the top of the page listing projects fixed or newly blocked since the prior snapshot."""
     diff = snapshot_diff(previous, data, changes)

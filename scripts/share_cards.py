@@ -96,7 +96,9 @@ def cards(
             data = {"projects": []}
         else:
             build_python315_page.load_upstream(python315.with_name("python-3.15-upstream.json"))
-            makers["python-3.15"] = lambda: build_python315_page.card(data)
+            previous = build_python315_page.load_previous(python315.with_name("python-3.15-previous.json"))
+            changes = build_python315_page.load_changes(python315.with_name("python-3.15-changes.json"))
+            makers["python-3.15"] = lambda: build_python315_page.card(data, previous=previous, changes=changes)
             makers["python-3.15/most-wanted"] = lambda: build_python315_page.most_wanted_card(data)
             for row in build_python315_page.wanted_packages(data):  # one card per ranked package (#352)
                 page = f"python-3.15/most-wanted/{row['key']}"

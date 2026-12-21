@@ -640,6 +640,39 @@ class DrawingTests(unittest.TestCase):
         drawn = self.assert_fits(build_python315_page.project_card(data, project))
         self.assertTrue(any(text.endswith("…") for text in drawn))
 
+    def test_python315_card_draws_fixed_since_launch_from_previous_and_changes(self):
+        import copy
+
+        from scripts import build_python315_page
+
+        previous = build_python315_page.load(ROOT / "data" / "python-3.15-projects.json")
+        blocked_projects = build_python315_page.blocked(previous)
+        earlier, latest = blocked_projects[0], blocked_projects[1]
+        fine = {"linux-x86_64": True, "macos-arm64": True, "win-amd64": True}
+
+        previous["generated"] = "2026-12-05"
+        earlier["py315"] = dict(fine)
+        earlier["blockers"] = []
+        current = copy.deepcopy(previous)
+        current["generated"] = "2026-12-08"
+        for p in current["projects"]:
+            if p["repo"] == latest["repo"]:
+                p["py315"] = dict(fine)
+                p["blockers"] = []
+        changes = [{"repo": earlier["repo"], "date": "2026-12-02", "from": "blocked", "to": "installs"}]
+
+        with tempfile.TemporaryDirectory() as temp:
+            tmp = Path(temp)
+            (tmp / "python-3.15-previous.json").write_text(json.dumps(previous), encoding="utf-8")
+            (tmp / "python-3.15-changes.json").write_text(json.dumps(changes), encoding="utf-8")
+            current_path = tmp / "python-3.15-projects.json"
+            current_path.write_text(json.dumps(current), encoding="utf-8")
+            card = share_cards.cards(*DATA, current_path)["python-3.15"]
+
+        _, drawn = share_cards.draw(card, FONTS)
+        text = " ".join(" ".join(drawn).split())
+        self.assertIn("2 fixed since launch", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1628,7 +1628,7 @@ def test_snapshot_diff_renders_fixed_newly_blocked_unchanged_and_card():
     diff = page_mod.snapshot_diff(previous, current, changes)
     assert [item["project"]["repo"] for item in diff["fixed"]] == ["pin/pandas"]
     assert diff["fixed"][0]["fixed_date"] == "2026-12-04"
-    assert "pandas 2.3.3 -> 3.1.2" in diff["fixed"][0]["summary"]
+    assert "pandas 2.3.3 (fixed in 3.1.2)" in diff["fixed"][0]["summary"]
     assert [item["project"]["repo"] for item in diff["newly_blocked"]] == ["big/works"]
     assert "numpy 2.1.0" in diff["newly_blocked"][0]["blockers_summary"]
 
@@ -1636,7 +1636,7 @@ def test_snapshot_diff_renders_fixed_newly_blocked_unchanged_and_card():
     section = out.split('<section aria-labelledby="since">')[1].split("</section>")[0]
     assert "Fixed since 1 December 2026" in section
     assert "pin/pandas" in section
-    assert "pandas 2.3.3 -&gt; 3.1.2" in section
+    assert "pandas 2.3.3 (fixed in 3.1.2)" in section
     assert "first seen fixed 4 December 2026" in section
     assert "Newly blocked since 1 December 2026" in section
     assert "big/works" in section
@@ -1693,3 +1693,54 @@ def test_build_reads_sidecar_previous_snapshot_and_updates_og_card(tmp_path):
     assert "Fixed since 1 December 2026" in out
     assert "1 fixed since launch" in out
     assert "first seen fixed 6 December 2026" in out
+
+
+def test_fixed_since_launch_uses_cumulative_changes_history(tmp_path):
+    # big/works was already fixed two snapshots ago (not blocked in `previous`);
+    # pin/pandas is newly fixed in `current`;
+    # onnx/user-a was fixed earlier but regressed to blocked in `current`.
+    previous = sample()
+    previous["generated"] = "2026-12-05"
+    current = copy.deepcopy(previous)
+    current["generated"] = "2026-12-08"
+    current["projects"][3]["py315"] = dict(FINE)
+    current["projects"][3]["blockers"] = []
+    changes = [
+        {"repo": "big/works", "date": "2026-12-02", "from": "blocked", "to": "installs"},
+        {"repo": "onnx/user-a", "date": "2026-12-02", "from": "blocked", "to": "installs"},
+        {"repo": "onnx/user-a", "date": "2026-12-04", "from": "installs", "to": "blocked"},
+    ]
+
+    diff = page_mod.snapshot_diff(previous, current, changes)
+    assert diff["since"] == "2026-12-02"
+    assert [(item["project"]["repo"], item["fixed_date"]) for item in diff["fixed"]] == [
+        ("big/works", "2026-12-02"),
+        ("pin/pandas", "2026-12-08"),
+    ]
+    assert diff["fixed"][0]["summary"] == "now installs from wheels"
+    assert "pandas 2.3.3 (fixed in 3.1.2)" in diff["fixed"][1]["summary"]
+
+    out = page_mod.page(current, previous=previous, changes=changes)
+    section = out.split('<section aria-labelledby="since">')[1].split("</section>")[0]
+    assert "Fixed since 2 December 2026" in section
+    assert "2 projects now install" in section
+    assert "big/works" in section and "first seen fixed 2 December 2026" in section
+    assert "pin/pandas" in section and "pandas 2.3.3 (fixed in 3.1.2)" in section
+    assert "onnx/user-a" not in section
+
+    # Works even without a previous snapshot when changes history is provided
+    assert "1 fixed since launch" in page_mod.card(current, changes=changes)["lines"]
+    assert "2 fixed since launch" in page_mod.card(current, previous=previous, changes=changes)["lines"]
+    # share_cards.cards() loads sidecar previous + changes and passes them through
+    (tmp_path / "python-3.15-previous.json").write_text(json.dumps(previous), encoding="utf-8")
+    (tmp_path / "python-3.15-changes.json").write_text(json.dumps(changes), encoding="utf-8")
+    current_path = tmp_path / "python-3.15-projects.json"
+    current_path.write_text(json.dumps(current), encoding="utf-8")
+    found = share_cards.cards(*FIXED, current_path)
+    assert "2 fixed since launch" in found["python-3.15"]["lines"]
+    assert "2 fixed since launch." in found["python-3.15"]["alt"]
+
+
+def test_check_upstream_does_not_run_snapshot_check_on_previous():
+    upstream = {"schema": 1, "generated": "2026-12-06", "packages": {}, "none_found": [], "previous": "not-a-dict"}
+    assert page_mod.check_upstream(upstream) == []
