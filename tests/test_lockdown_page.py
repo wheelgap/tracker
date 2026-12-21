@@ -486,3 +486,11 @@ def test_page_names_the_sdist_only_reason():
     assert "no fix (the release publishes only its sdist: no wheel for any Python or platform)" in out
     way["reason"] = "some_future_reason"
     assert "no fix (none known)" in build_lockdown_page.page(data)
+
+
+def test_page_names_the_python_excluded_reason():
+    data, _, _ = collect()
+    way = data["projects"][1]["split"][0]["way_out"][0]
+    way.update(kind="none", version=None, reason="python_excluded")
+    out = build_lockdown_page.page(data)
+    assert "no fix (the release&#x27;s Requires-Python leaves this Python out)" in out

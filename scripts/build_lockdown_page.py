@@ -44,6 +44,7 @@ REASONS = {
     "uv_may_fork": "uv may lock a release per Python; try uv lock --upgrade-package",
     "held_back": "another requirement holds back the release with the wheel",
     "sdist_only": "the release publishes only its sdist: no wheel for any Python or platform",
+    "python_excluded": "the release's Requires-Python leaves this Python out",
 }
 
 
