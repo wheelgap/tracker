@@ -235,6 +235,22 @@ def test_free_threaded_page_labels_and_source_reference():
     assert "uvx wheelgap PACKAGE --deps -p 3.14t --fix" in out
     assert "data/python-3.14t-projects.json" in out
 
+def test_free_threaded_method_names_the_committed_recheck_commands():
+    data = sample()
+    data["python"] = "3.14t"
+    data["baselines"] = ["3.14"]
+
+    for project in data["projects"]:
+        project["py314t"] = project.pop("py315")
+
+    out = page_mod.page(data)
+
+    assert "assemble_python314t_snapshot.py plan" in out
+    assert "collect_python314t.py --spec" in out
+    assert "--requirements" in out
+    assert "not yet rerun from committed" not in out
+
+
 def test_the_committed_snapshot_passes_its_check_and_has_the_published_numbers():
     data = json.loads(DATA.read_text(encoding="utf-8"))
     assert page_mod.check(data) == []

@@ -1,6 +1,7 @@
 
 """Offline tests for the Python 3.14t pilot collector."""
 
+import json
 from pathlib import Path
 import pytest
 
@@ -262,4 +263,96 @@ def test_verify_resolved_pins_rejects_unknown_package(tmp_path):
             "3.14.10",
             tmp_path,
             {"nonexistent-package"},
+        )
+
+
+BASE_ARGS = [
+    "--regular", "/usr/bin/python3.14",
+    "--threaded", "/tmp/python3.14t",
+    "--out", "/tmp/wheelgap-314t/owner__name",
+]
+
+PROBED_REGULAR = {**REGULAR_INFO, "micro": 10}
+PROBED_THREADED = {**THREADED_INFO, "micro": 10}
+
+
+def fake_interpreters(monkeypatch):
+    monkeypatch.setattr(
+        collector,
+        "interpreter_info",
+        lambda path: PROBED_REGULAR if path == Path("/usr/bin/python3.14") else PROBED_THREADED,
+    )
+    monkeypatch.setattr(collector, "validate_interpreters", lambda regular, threaded: None)
+
+
+def test_parse_arguments_accepts_a_spec_or_a_requirements_file():
+    args = collector.parse_arguments(["--spec", "tensorflow==2.22.0", *BASE_ARGS])
+    assert args.spec == "tensorflow==2.22.0"
+    assert args.requirements is None
+
+    args = collector.parse_arguments(
+        ["--requirements", "/tmp/requirements.txt", *BASE_ARGS]
+    )
+    assert args.spec is None
+    assert args.requirements == Path("/tmp/requirements.txt")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*BASE_ARGS],
+        ["--spec", "tensorflow==2.22.0", "--requirements", "/tmp/r.txt", *BASE_ARGS],
+    ],
+)
+def test_parse_arguments_requires_exactly_one_input(argv):
+    with pytest.raises(SystemExit):
+        collector.parse_arguments(argv)
+
+
+def test_collect_probes_a_requirements_file_without_a_spec(tmp_path, monkeypatch):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("numpy==2.5.5\n", encoding="utf-8")
+
+    fake_interpreters(monkeypatch)
+
+    seen = []
+
+    def fake_probe(req, interpreter, target, variant, out):
+        seen.append(str(req))
+        return {
+            "status": "resolved",
+            "exit_code": 0,
+            "log": f"{target}-{variant}.log",
+            "resolution": f"{target}-{variant}.txt",
+        }
+
+    monkeypatch.setattr(collector, "probe", fake_probe)
+
+    out = tmp_path / "evidence"
+    data = collector.collect(
+        None,
+        Path("/usr/bin/python3.14"),
+        Path("/tmp/python3.14t"),
+        out,
+        requirements=requirements,
+    )
+
+    pilot = json.loads((out / "pilot.json").read_text(encoding="utf-8"))
+    assert pilot["spec"] is None
+    assert pilot["requirements"] == str(requirements.resolve())
+    assert seen == [str(requirements.resolve())] * 6
+    assert not (out / "requirements.in").exists()
+    assert all(target["direct_pip"] is None for target in pilot["targets"].values())
+
+
+def test_collect_rejects_a_missing_requirements_file(tmp_path, monkeypatch):
+    fake_interpreters(monkeypatch)
+
+    with pytest.raises(SystemExit, match="no such requirements file"):
+        collector.collect(
+            None,
+            Path("/usr/bin/python3.14"),
+            Path("/tmp/python3.14t"),
+            tmp_path / "evidence",
+            requirements=tmp_path / "absent.txt",
         )

@@ -8,6 +8,15 @@ Usage:
         --threaded /path/to/python3.14t \
         --out /tmp/wheelgap-318-collector/tensorflow
 
+    A repository dependency-file project is collected the same way, from its file fetched at
+    the commit the 3.15 snapshot recorded:
+
+    python3 scripts/collect_python314t.py \
+        --requirements requirements.txt \
+        --regular /usr/bin/python3.14 \
+        --threaded /path/to/python3.14t \
+        --out /tmp/wheelgap-318-collector/OWNER__NAME
+
 This is diagnostic evidence, not the validated publication snapshot.
 """
 
@@ -339,8 +348,14 @@ def probe(
 
 
 
-def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
-    """Collect resolution evidence for one pinned package specification."""
+def collect(
+    spec: str | None,
+    regular: Path,
+    threaded: Path,
+    out: Path,
+    requirements: Path | None = None,
+) -> dict:
+    """Collect resolution evidence for a pinned spec or a requirements file."""
     regular_info = interpreter_info(regular)
     threaded_info = interpreter_info(threaded)
     validate_interpreters(regular_info, threaded_info)
@@ -354,8 +369,15 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    requirements = out / "requirements.in"
-    requirements.write_text(spec + "\n", encoding="utf-8")
+    if requirements is None:
+        requirements = out / "requirements.in"
+        requirements.write_text(spec + "\n", encoding="utf-8")
+    else:
+        requirements = requirements.resolve()
+        if not requirements.is_file():
+            raise SystemExit(
+                f"collect_python314t: {requirements}: no such requirements file"
+            )
 
     data = {
         "generated": date.today().isoformat(),
@@ -370,6 +392,8 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
         },
         "targets": {},
     }
+    if spec is None:
+        data["requirements"] = str(requirements)
 
     for target in TARGETS:
         regular_result = probe(requirements, regular, target, "regular", out)
@@ -382,7 +406,7 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
 
         direct_pip = (
             pip_probe(spec, target, python_version, out)
-            if candidate
+            if candidate and spec is not None
             else None
         )
 
@@ -451,15 +475,34 @@ def validate_interpreters(regular: dict, threaded: dict) -> None:
         raise ValueError("threaded interpreter must be free-threaded CPython 3.14t")
 
 
-def main() -> int:
+def parse_arguments(argv: list[str]) -> argparse.Namespace:
+    """Parse the collector's arguments: a pinned spec or a requirements file."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spec", required=True)
+    parser.add_argument(
+        "--spec",
+        help="a pinned specification such as 'tensorflow==2.22.0'",
+    )
+    parser.add_argument(
+        "--requirements",
+        type=Path,
+        help="a requirements file, for a repository dependency-file project",
+    )
     parser.add_argument("--regular", type=Path, required=True)
     parser.add_argument("--threaded", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if (args.spec is None) == (args.requirements is None):
+        parser.error("exactly one of --spec and --requirements is required")
+    return args
 
-    data = collect(args.spec, args.regular, args.threaded, args.out)
+
+def main() -> int:
+    args = parse_arguments(sys.argv[1:])
+
+    data = collect(
+        args.spec, args.regular, args.threaded, args.out,
+        requirements=args.requirements,
+    )
 
     if any(
         result[variant]["status"] == "error"
