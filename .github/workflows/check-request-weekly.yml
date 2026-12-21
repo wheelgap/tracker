@@ -2,7 +2,7 @@ name: Check request re-check
 
 # Every Monday, re-checks the open "Check my project" requests (tracker#370) with scripts/check_request.py: each
 # answer is edited to today's result, and the request gets a short comment when a gap closed or a new one opened.
-# Closing a request stops it; an edited request isn't re-checked (it would be a new check without the day's limit).
+# Closing a request stops it. After an edit, wait for check-request.yml to answer the new inputs first.
 #
 # The same split as check-request.yml: the list step has the read-only token and reads only the requests and the
 # bot's answers; the step that runs wheelgap has no token; the post job, the only one that can write to issues, runs

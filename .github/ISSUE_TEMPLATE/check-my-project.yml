@@ -7,6 +7,8 @@ body:
     attributes:
       value: |
         Give **one** of: a public GitHub repository, pasted requirements, or a pasted install log (a failed install, or a slow one that built packages from source). [wheelgap](https://github.com/wheelgap/wheelgap) reads only dependency files and logs: nothing from your project is installed or run. Everything here is public.
+
+        Editing the repository, requirements, install log, Python or platforms runs the check again and updates the same answer, up to three times per request in 24 hours. Editing “What are you blocked on?” alone doesn't run a check.
   - type: input
     id: repo
     attributes:
