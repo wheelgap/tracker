@@ -263,3 +263,85 @@ def test_verify_resolved_pins_rejects_unknown_package(tmp_path):
             tmp_path,
             {"nonexistent-package"},
         )
+
+
+def _interpreter_side_effect(path):
+    if "regular" in str(path):
+        return dict(REGULAR_INFO, micro=10)
+    return dict(THREADED_INFO, micro=10)
+
+
+def test_collect_copies_a_requirements_file_under_its_own_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(collector, "interpreter_info", _interpreter_side_effect)
+
+    probes = []
+
+    def fake_probe(requirements, interpreter, target, variant, out):
+        probes.append((requirements.name, target, variant))
+        status = "resolved" if variant == "regular" else "no-solution"
+        return {
+            "status": status,
+            "exit_code": 0,
+            "log": f"{target}-{variant}.log",
+            "resolution": f"{target}-{variant}.txt" if status == "resolved" else None,
+        }
+
+    monkeypatch.setattr(collector, "probe", fake_probe)
+
+    pip_calls = []
+
+    def fail_pip_probe(*args):
+        pip_calls.append(args)
+        raise AssertionError("no single spec exists to confirm with pip")
+
+    monkeypatch.setattr(collector, "pip_probe", fail_pip_probe)
+
+    source = tmp_path / "download" / "requirements.txt"
+    source.parent.mkdir()
+    source.write_text("numpy==2.3.5\n", encoding="utf-8")
+    out = tmp_path / "evidence"
+
+    data = collector.collect(
+        None,
+        Path("/tmp/regular-3.14"),
+        Path("/tmp/threaded-3.14t"),
+        out,
+        requirements=source,
+    )
+
+    # uv always sees the copy, under the file's own name so the format is detected
+    assert (out / "requirements.txt").read_text(encoding="utf-8") == "numpy==2.3.5\n"
+    assert len(probes) == 6
+    assert {name for name, _, _ in probes} == {"requirements.txt"}
+
+    # a file run records its source instead of a spec, and a candidate
+    # blocker is left for curation rather than a direct pip confirmation
+    assert data["spec"] is None
+    assert data["requirements"] == {"file": "requirements.txt", "source": str(source)}
+    assert all(t["blocker_candidate"] for t in data["targets"].values())
+    assert all(t["direct_pip"] is None for t in data["targets"].values())
+    assert pip_calls == []
+
+
+def test_collect_rejects_spec_and_requirements_together(tmp_path):
+    source = tmp_path / "requirements.txt"
+    source.write_text("numpy==2.3.5\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        collector.collect(
+            "numpy==2.3.5",
+            Path("/tmp/regular-3.14"),
+            Path("/tmp/threaded-3.14t"),
+            tmp_path,
+            requirements=source,
+        )
+
+
+def test_collect_requires_an_input(tmp_path):
+    with pytest.raises(ValueError, match="either a pinned spec"):
+        collector.collect(
+            None,
+            Path("/tmp/regular-3.14"),
+            Path("/tmp/threaded-3.14t"),
+            tmp_path,
+        )
