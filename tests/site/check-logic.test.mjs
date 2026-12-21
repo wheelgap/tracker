@@ -1784,6 +1784,11 @@ test("a repo with a page of its own shares that page first, so the preview is it
   assert.equal(posts.x.url, urls[0]);
   assert.equal(posts.bluesky.url, urls[0]);
   assert.ok(xLength(posts.x.text) + 1 + 23 <= 280, posts.x.text);
+  // The page is the 3.15 snapshot of the default file on the default branch: any other card shares the live check.
+  assert.deepEqual(shareUrlsFor(pages, repo, result, "uv.lock", "3.14t"), shareUrls(repo, result, "uv.lock", "3.14t"));
+  assert.deepEqual(shareUrlsFor(pages, { ...repo, ref: "v1.2" }, result, "uv.lock"),
+    shareUrls({ ...repo, ref: "v1.2" }, result, "uv.lock"));
+  assert.deepEqual(shareUrlsFor(pages, repo, result, "other/uv.lock"), shareUrls(repo, result, "other/uv.lock"));
 });
 
 test("a free-threaded card names its Python as free-threaded Python 3.14 on the card, in its posts and in its notes", () => {

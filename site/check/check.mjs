@@ -7,7 +7,7 @@ import {
   fixFor, rowsFor, headline, cliCommand, packageCliCommand, fixPrompt, verdictText, armVerdictText, shareText, nextSteps, validRef, labVerdict, labFor, canonicalName, gapWheelFor,
   gapWheelTitle, gapWheelsNote, gapWheelFixText, withoutUnreadable, unreadableReason, privatePyprojectReason, tileText, missedText, privateText, badgeMarkdown, fixLinks, knownUpstream, KNOWN_UPSTREAM_PATH,
   notCheckedTail, targetOutsideLock, environmentsText, nextSection, workflowYaml, workflowEditorUrl, branchLookupUrl, branchFromAnswer, NESTED_DEPTH,
-  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, shareUrlsFor, repoPageUrl, directOnly,
+  NEWEST_PYTHON, CARD, NAVY, AMBER, pythonCard, cardPythonName, cardAlt, cardLayout, cardFilename, postTexts, postLinks, shareUrls, shareUrlsFor, repoPageUrl, sharedRepoPage, directOnly,
   CHECK_URL, droppedFiles, droppedPick, projectNameFromMetadata,
 } from "./check-logic.mjs";
 
@@ -920,7 +920,10 @@ function renderShareCard() {
   }
   const card = pythonCard(r, repoName, state.fixes, cardMeasure, ranks, python);
   const drawn = card.kind === "blocked" || card.kind === "ready";
-  const repoPage = repoPageUrl(state.repoPages, state.repo); // the repo's own page, when it has one (#340)
+  // As the badge's link: lock= only when the file isn't the one a visit with the repo alone would check.
+  const defaultLock = state.plan && !state.local ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
+  // The repo's own page, when it has one and shows what this card says (#340).
+  const repoPage = sharedRepoPage(state.repoPages, state.repo, r, defaultLock, card.python);
   $("py-card").hidden = false;
   $("py-card-title").textContent = `On ${cardPythonName(card.python)}`;
   $("py-card-body").hidden = !drawn;
@@ -934,8 +937,6 @@ function renderShareCard() {
         ? "Share it: each post links to this repo's page on the tracker, with the live check a click away."
         : "Share it: each post links to this check, run again on the same Pythons and platforms."}` : card.note;
   if (!drawn) return;
-  // As the badge's link: lock= only when the file isn't the one a visit with the repo alone would check.
-  const defaultLock = state.plan && !state.local ? autoPick(state.plan.lockfiles.filter((l) => !l.added), null, state.pickContext ?? {}).lock?.path ?? null : null;
   const posts = postTexts(card, shareUrlsFor(state.repoPages, state.repo, r, defaultLock, card.python));
   const links = postLinks(posts);
   $("card-x").href = links.x;

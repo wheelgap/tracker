@@ -1410,8 +1410,16 @@ export function repoPageUrl(repoPages, repo) {
 // behind it, unchanged, for a repo without a page and for the shorter Bluesky forms postTexts() picks.
 export function shareUrlsFor(repoPages, repo, result, defaultLock = null, python = NEWEST_PYTHON) {
   const urls = shareUrls(repo, result, defaultLock, python);
-  const page = repoPageUrl(repoPages, repo);
+  const page = sharedRepoPage(repoPages, repo, result, defaultLock, python);
   return page ? [page, ...urls] : urls;
+}
+
+// The repo's page only when it shows what this card says: the page is the 3.15 snapshot of the default branch's
+// default file, so a 3.14t card, a branch (ref=) or another lockfile shares the live check instead.
+export const REPO_PAGE_PYTHON = "3.15";
+export function sharedRepoPage(repoPages, repo, result, defaultLock = null, python = NEWEST_PYTHON) {
+  if (python !== REPO_PAGE_PYTHON || repo?.ref || result.lockfile !== defaultLock) return null;
+  return repoPageUrl(repoPages, repo);
 }
 
 // "Post on X" and "Post on Bluesky", from postTexts(): X takes the link on its own, Bluesky after the text.
