@@ -1,0 +1,50 @@
+{
+  "apache__thrift": {
+    "repo": "apache/thrift",
+    "branch": "master",
+    "sha": "f6048b7b11d27084e76f655c1ab17cb0a3110c39",
+    "files": [
+      ".github/workflows/pypi.yml"
+    ],
+    "captured": "2026-12-23"
+  },
+  "numpy__numpy": {
+    "repo": "numpy/numpy",
+    "branch": "main",
+    "sha": "5515fbb2f501cd4874fec539f539813f473d349f",
+    "files": [
+      "pyproject.toml",
+      ".github/workflows/wheels.yml"
+    ],
+    "captured": "2026-12-23"
+  },
+  "pydantic__pydantic-core": {
+    "repo": "pydantic/pydantic-core",
+    "branch": "main",
+    "sha": "383eb95a19433754c0cecf7025b50c26b6d97a36",
+    "files": [
+      ".github/workflows/ci.yml"
+    ],
+    "captured": "2026-12-23"
+  },
+  "pallets__flask": {
+    "repo": "pallets/flask",
+    "branch": "main",
+    "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+    "files": [
+      "pyproject.toml",
+      ".github/workflows/publish.yaml"
+    ],
+    "captured": "2026-12-23"
+  },
+  "python-pillow__Pillow": {
+    "repo": "python-pillow/Pillow",
+    "branch": "main",
+    "sha": "5452dbdf83a30dcec3ba6924d8532c5c4413b2e2",
+    "files": [
+      ".github/workflows/wheels.yml",
+      ".ci/requirements-cibw.txt"
+    ],
+    "captured": "2026-12-23"
+  }
+}
