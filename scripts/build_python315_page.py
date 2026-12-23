@@ -1441,6 +1441,95 @@ def project_url(p: dict, python: str = "3.15") -> str:
     return f"{BASE}python-{python}/p/{p['repo']}/"
 
 
+BADGE_COLOURS = {
+    "wheels": "#4c1",
+    "blocked": "#d97706",
+    "not_checked": "#9f9f9f",
+}
+
+
+def project_badge_url(p: dict, python: str = "3.15") -> str:
+    repo = p.get("repo")
+    if not safe_repo(repo):
+        raise ValueError(f"project repo isn't a safe OWNER/NAME: {repo!r}")
+    return f"{BASE}python-{python}/badge/{repo}.svg"
+
+
+def project_badge_parts(
+    data: dict, p: dict, ranks: dict[str, int] | None = None
+) -> tuple[str, str, str]:
+    """Return (label, message, hex_colour) for a project's static shields-style flat SVG badge."""
+    label = f"Python {data['python']}"
+    values = p[_outcome_field(data)].values()
+    if False in values:
+        ordered = card_order(p, ranks)
+        first = ordered[0]["package"]
+        message = (
+            f"blocked by {first}"
+            if len(ordered) == 1
+            else f"blocked by {first} (+{len(ordered) - 1})"
+        )
+        return label, message, BADGE_COLOURS["blocked"]
+    if True in values:
+        return label, "wheels ✓", BADGE_COLOURS["wheels"]
+    return label, "not checked", BADGE_COLOURS["not_checked"]
+
+
+def _badge_text_width(text: str) -> int:
+    """Deterministic shields-style width estimate (px) for 11px Verdana/DejaVu Sans badge text."""
+    px = sum(4 if ch in " ilI1.,:;!|'\"`" else 9 if ch in "WMmw@%" else 7 for ch in text)
+    return max(30, px + 12)
+
+
+def project_badge_svg(data: dict, p: dict, ranks: dict[str, int] | None = None) -> str:
+    """Render a static shields-style flat SVG badge for a project, escaping all dynamic text."""
+    repo = p.get("repo")
+    if not safe_repo(repo):
+        raise ValueError(f"project repo isn't a safe OWNER/NAME: {repo!r}")
+    label, message, colour = project_badge_parts(data, p, ranks)
+    e = html.escape
+    left_w = _badge_text_width(label)
+    right_w = _badge_text_width(message)
+    total_w = left_w + right_w
+    left_x = left_w * 5
+    right_x = (left_w + right_w / 2) * 10
+    left_text_len = (left_w - 10) * 10
+    right_text_len = (right_w - 10) * 10
+    aria = e(f"{label}: {message}", quote=True)
+    e_label = e(label, quote=True)
+    e_message = e(message, quote=True)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="20" role="img" aria-label="{aria}">'
+        f"<title>{aria}</title>"
+        '<linearGradient id="s" x2="0" y2="100%">'
+        '<stop offset="0" stop-color="#bbb" stop-opacity=".1"/>'
+        '<stop offset="1" stop-opacity=".1"/>'
+        "</linearGradient>"
+        f'<clipPath id="r"><rect width="{total_w}" height="20" rx="3" fill="#fff"/></clipPath>'
+        '<g clip-path="url(#r)">'
+        f'<rect width="{left_w}" height="20" fill="#555"/>'
+        f'<rect x="{left_w}" width="{right_w}" height="20" fill="{colour}"/>'
+        f'<rect width="{total_w}" height="20" fill="url(#s)"/>'
+        "</g>"
+        '<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" '
+        'text-rendering="geometricPrecision" font-size="110">'
+        f'<text aria-hidden="true" x="{left_x}" y="150" fill="#010101" fill-opacity=".3" '
+        f'transform="scale(.1)" textLength="{left_text_len}">{e_label}</text>'
+        f'<text x="{left_x}" y="140" transform="scale(.1)" fill="#fff" textLength="{left_text_len}">{e_label}</text>'
+        f'<text aria-hidden="true" x="{right_x:g}" y="150" fill="#010101" fill-opacity=".3" '
+        f'transform="scale(.1)" textLength="{right_text_len}">{e_message}</text>'
+        f'<text x="{right_x:g}" y="140" transform="scale(.1)" fill="#fff" textLength="{right_text_len}">{e_message}</text>'
+        "</g>"
+        "</svg>\n"
+    )
+
+
+def project_badge_markdown(data: dict, p: dict) -> str:
+    """Markdown snippet embedding the project's static SVG badge and linking to its project page."""
+    py = data["python"]
+    return f"[![Python {py}]({project_badge_url(p, py)})]({project_url(p, py)})"
+
+
 def _where(p: dict, value: bool | None, field: str = "py315") -> list[str]:
     """The targets where the project's Python 3.15 result is value (True, False or None: not counted)."""
     return [t for t in TARGETS if p[field][t] is value]
@@ -1822,6 +1911,14 @@ def project_page(data: dict, p: dict, preview: dict | None = None, ranks: dict[s
         )
     else:
         blockers = ""
+    badge_label, badge_msg, _ = project_badge_parts(data, p, ranks)
+    badge = (
+        '<section aria-labelledby="readme-badge"><h2 id="readme-badge">README badge</h2>'
+        f'<p><img src="{UP}badge/{e(repo, quote=True)}.svg" '
+        f'alt="{e(f"{badge_label}: {badge_msg}", quote=True)}"></p>'
+        f"<p><code>{e(project_badge_markdown(data, p))}</code></p>"
+        "</section>"
+    )
     method = (
         '<section aria-labelledby="method"><h2 id="method">How this was checked</h2>'
         f"<p>Checked as <code>{e(p['install'])}</code>, at <a href=\"{e(_commit(p), quote=True)}\">{e(repo)}'s commit "
@@ -1834,6 +1931,7 @@ def project_page(data: dict, p: dict, preview: dict | None = None, ranks: dict[s
         check
         + status
         + blockers
+        + badge
         + method
         + f'<p><a href="{UP}">All {len(data["projects"]):,} projects on Python {e(py)}</a> · '
         f'<a href="{root}platforms/">Wheel coverage by platform</a></p>'
@@ -1905,6 +2003,9 @@ def build(data_path: Path, site: Path, coverage: Path | None = None) -> Path:
         has = p["repo"] not in NO_CARD and (folder / "og.png").is_file()
         own = project_card(data, p, ranks) if has else None
         (folder / "index.html").write_text(project_page(data, p, own, ranks), encoding="utf-8")
+        badge_path = out / "badge" / f"{p['repo']}.svg"
+        badge_path.parent.mkdir(parents=True, exist_ok=True)
+        badge_path.write_text(project_badge_svg(data, p, ranks), encoding="utf-8")
         urls.append(project_url(p, data["python"]))
     build_campaigns.add_to_sitemap(site, urls)
     return path

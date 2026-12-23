@@ -1606,3 +1606,96 @@ def test_314t_method_counts_come_from_the_data():
     assert "other 1 original candidate is not counted" in page_mod.page(data)
     assert "115 projects" not in out
     assert "scripts/collect_python314t.py" in out
+
+
+# --- Per-project static README SVG badges (python-3.15/badge/OWNER/NAME.svg, #317) ---
+
+
+def test_project_badges_render_colours_text_and_valid_svg():
+    import xml.etree.ElementTree as ET
+
+    data = sample()
+    working = by_repo(data, "big/works")
+    assert page_mod.project_badge_parts(data, working) == ("Python 3.15", "wheels ✓", "#4c1")
+    svg_working = page_mod.project_badge_svg(data, working)
+    root = ET.fromstring(svg_working)
+    assert root.attrib["role"] == "img"
+    assert root.attrib["aria-label"] == "Python 3.15: wheels ✓"
+    assert "#4c1" in svg_working
+
+    blocked_one = by_repo(data, "onnx/user-a")
+    assert page_mod.project_badge_parts(data, blocked_one) == (
+        "Python 3.15",
+        "blocked by onnxruntime",
+        "#d97706",
+    )
+    svg_blocked = page_mod.project_badge_svg(data, blocked_one)
+    assert ET.fromstring(svg_blocked).attrib["aria-label"] == "Python 3.15: blocked by onnxruntime"
+    assert "#d97706" in svg_blocked
+
+    # Multiple blockers: names primary blocker first and appends (+N).
+    multi = copy.deepcopy(blocked_one)
+    multi["blockers"].append(blocker("extra-pkg", "1.0"))
+    assert page_mod.project_badge_parts(data, multi) == (
+        "Python 3.15",
+        "blocked by onnxruntime (+1)",
+        "#d97706",
+    )
+
+    # Not checked (all targets None): grey badge.
+    unchecked = copy.deepcopy(working)
+    unchecked["py315"] = {"linux-x86_64": None, "macos-arm64": None, "win-amd64": None}
+    assert page_mod.project_badge_parts(data, unchecked) == ("Python 3.15", "not checked", "#9f9f9f")
+    assert "#9f9f9f" in page_mod.project_badge_svg(data, unchecked)
+
+
+def test_project_badge_escapes_values_and_rejects_unsafe_repo():
+    import xml.etree.ElementTree as ET
+
+    data = sample()
+    p = copy.deepcopy(by_repo(data, "onnx/user-a"))
+    p["blockers"][0]["package"] = '<pkg&"x">'
+    svg = page_mod.project_badge_svg(data, p)
+    assert "<pkg" not in svg
+    assert "&lt;pkg&amp;&quot;x&quot;&gt;" in svg
+    ET.fromstring(svg)  # must remain valid XML
+
+    for bad_repo in ("../etc", "a/..", "./b", "a/b/c", "no-slash", ""):
+        bad = {**p, "repo": bad_repo}
+        with pytest.raises(ValueError, match="safe OWNER/NAME"):
+            page_mod.project_badge_svg(data, bad)
+        with pytest.raises(ValueError, match="safe OWNER/NAME"):
+            page_mod.project_badge_url(bad)
+
+
+def test_build_writes_project_badges_and_embeds_markdown_snippet_on_project_page(tmp_path):
+    path = tmp_path / "data.json"
+    path.write_text(json.dumps(sample()), encoding="utf-8")
+    site = tmp_path / "site"
+    page_mod.build(path, site)
+
+    for p in sample()["projects"]:
+        badge_file = site / "python-3.15" / "badge" / f"{p['repo']}.svg"
+        assert badge_file.is_file()
+        svg = badge_file.read_text(encoding="utf-8")
+        assert "<svg " in svg and "Python 3.15" in svg
+
+        project_html = (site / "python-3.15" / "p" / p["repo"] / "index.html").read_text(encoding="utf-8")
+        expected_md = (
+            f"[![Python 3.15]({page_mod.URL}badge/{p['repo']}.svg)]"
+            f"({page_mod.URL}p/{p['repo']}/)"
+        )
+        assert f'<img src="../../../badge/{p["repo"]}.svg"' in project_html
+        assert f"<code>{html.escape(expected_md)}</code>" in project_html
+
+
+def test_committed_snapshot_builds_badges_for_every_project(tmp_path):
+    site = tmp_path / "site"
+    page_mod.build(DATA, site)
+    data = page_mod.load(DATA)
+    written = list((site / "python-3.15" / "badge").rglob("*.svg"))
+    assert len(written) == len(data["projects"])
+    ray_svg = (site / "python-3.15" / "badge" / "ray-project" / "ray.svg").read_text(encoding="utf-8")
+    assert "blocked by ray" in ray_svg
+    pydantic_svg = (site / "python-3.15" / "badge" / "pydantic" / "pydantic.svg").read_text(encoding="utf-8")
+    assert "wheels ✓" in pydantic_svg
