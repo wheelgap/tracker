@@ -90,6 +90,16 @@ def read_changes(path: Path) -> list[dict]:
     return data
 
 
+def keep_previous(current_path: Path, previous_path: Path) -> bool:
+    """Copy a valid current snapshot (without any nested previous key) to previous_path before a refresh."""
+    if not current_path.is_file():
+        return False
+    snapshot = page.load(current_path)
+    snapshot.pop("previous", None)
+    previous_path.write_text(json.dumps(snapshot, indent=1) + "\n", encoding="utf-8")
+    return True
+
+
 def update(previous_path: Path, current_path: Path, changes_path: Path) -> dict | str:
     """Record the check's entries, keeping the file's earlier days: {"date", "entries"} for what was written, or why
     nothing was compared."""
@@ -110,9 +120,13 @@ def update(previous_path: Path, current_path: Path, changes_path: Path) -> dict 
 
 
 if __name__ == "__main__":
-    previous, current, changes = (Path(p) for p in sys.argv[1:4])
-    result = update(previous, current, changes)
-    if isinstance(result, str):
-        print(f"changes: nothing recorded ({result})")
+    if len(sys.argv) == 4 and sys.argv[1] == "--keep-previous":
+        kept = keep_previous(Path(sys.argv[2]), Path(sys.argv[3]))
+        print(f"previous: {'saved' if kept else 'missing'} {sys.argv[3]}")
     else:
-        print(f"changes: {result['date']}, {len(result['entries'])} project(s) changed")
+        previous, current, changes = (Path(p) for p in sys.argv[1:4])
+        result = update(previous, current, changes)
+        if isinstance(result, str):
+            print(f"changes: nothing recorded ({result})")
+        else:
+            print(f"changes: {result['date']}, {len(result['entries'])} project(s) changed")
