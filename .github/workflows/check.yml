@@ -27,9 +27,10 @@ jobs:
         # Pinned like the actions above, so a new pytest release can't change or break the check unannounced.
         run: uvx --python 3.14 pytest@8.4.2  # the Python the nightly scan runs the scripts with
       - name: Upstream fixes analysis
-        # tests/test_upstream_fixes.py, tests/test_proof_harness.py and tests/test_freethreaded_fixes.py parse YAML with
-        # PyYAML, which the plain run above doesn't have (it skips them). Pinned like pytest.
-        run: uvx --python 3.14 --with pyyaml==6.0.3 pytest@8.4.2 tests/test_upstream_fixes.py tests/test_proof_harness.py tests/test_freethreaded_fixes.py
+        # tests/test_upstream_fixes.py, tests/test_proof_harness.py, tests/test_freethreaded_fixes.py and
+        # tests/test_check_upstream_build.py parse YAML with PyYAML, which the plain run above doesn't have
+        # (it skips them). Pinned like pytest.
+        run: uvx --python 3.14 --with pyyaml==6.0.3 pytest@8.4.2 tests/test_upstream_fixes.py tests/test_proof_harness.py tests/test_freethreaded_fixes.py tests/test_check_upstream_build.py
       - name: Link preview cards
         # tests/test_share_cards.py's and tests/test_top100.py's drawing tests need Pillow, which the plain run above
         # doesn't have (it skips them): drawn here with the Pillow pin the publish workflow's cards job uses, and the
