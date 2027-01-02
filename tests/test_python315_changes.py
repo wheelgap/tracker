@@ -238,6 +238,19 @@ class UpdateTests(unittest.TestCase):
             python315_changes.update(previous, current, self.changes)
         self.assertFalse(self.changes.exists())
 
+    def test_keep_previous_saves_valid_snapshot_without_nested_previous(self):
+        current_data = data([project("a/b", [True, True, True])], generated="2026-12-08")
+        current_data["previous"] = data([project("a/b", [True, False, True])], generated="2026-12-01")
+        current = self.root / "projects.json"
+        previous = self.root / "previous.json"
+        current.write_text(json.dumps(current_data), encoding="utf-8")
+
+        self.assertTrue(python315_changes.keep_previous(current, previous))
+        saved = json.loads(previous.read_text(encoding="utf-8"))
+        self.assertEqual(saved["generated"], "2026-12-08")
+        self.assertNotIn("previous", saved)
+        self.assertFalse(python315_changes.keep_previous(self.root / "missing.json", previous))
+
 
 if __name__ == "__main__":
     unittest.main()
