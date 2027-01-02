@@ -8,6 +8,12 @@ Usage:
         --threaded /path/to/python3.14t \
         --out /tmp/wheelgap-318-collector/tensorflow
 
+    python3 scripts/collect_python314t.py \
+        --requirements /tmp/wheelgap-318-collector/comfyui/requirements.txt \
+        --regular /usr/bin/python3.14 \
+        --threaded /path/to/python3.14t \
+        --out /tmp/wheelgap-318-collector/comfyui
+
 This is diagnostic evidence, not the validated publication snapshot.
 """
 
@@ -339,8 +345,26 @@ def probe(
 
 
 
-def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
-    """Collect resolution evidence for one pinned package specification."""
+def collect(
+    spec: str | None,
+    regular: Path,
+    threaded: Path,
+    out: Path,
+    requirements: Path | None = None,
+) -> dict:
+    """Collect resolution evidence for one pinned spec or dependency file.
+
+    A pinned spec is written to requirements.in as before. A repository
+    dependency file is copied in under its own name, so uv still detects its
+    format (requirements.txt, pyproject.toml). Without a single spec to
+    confirm, a candidate blocker from a file is recorded without a direct
+    pip check; the blocking package is curated afterwards from the logs.
+    """
+    if spec is not None and requirements is not None:
+        raise ValueError("spec and requirements are mutually exclusive")
+    if spec is None and requirements is None:
+        raise ValueError("either a pinned spec or a requirements file is required")
+
     regular_info = interpreter_info(regular)
     threaded_info = interpreter_info(threaded)
     validate_interpreters(regular_info, threaded_info)
@@ -354,12 +378,23 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    requirements = out / "requirements.in"
-    requirements.write_text(spec + "\n", encoding="utf-8")
+    if requirements is None:
+        source = out / "requirements.in"
+        source.write_text(spec + "\n", encoding="utf-8")
+    else:
+        source = out / requirements.name
+        source.write_text(
+            requirements.read_text(encoding="utf-8"), encoding="utf-8"
+        )
 
     data = {
         "generated": date.today().isoformat(),
         "spec": spec,
+        "requirements": (
+            {"file": source.name, "source": str(requirements)}
+            if requirements is not None
+            else None
+        ),
         "interpreters": {
             "regular": str(regular),
             "threaded": str(threaded),
@@ -372,8 +407,8 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
     }
 
     for target in TARGETS:
-        regular_result = probe(requirements, regular, target, "regular", out)
-        threaded_result = probe(requirements, threaded, target, "threaded", out)
+        regular_result = probe(source, regular, target, "regular", out)
+        threaded_result = probe(source, threaded, target, "threaded", out)
 
         candidate = (
             regular_result["status"] == "resolved"
@@ -382,7 +417,7 @@ def collect(spec: str, regular: Path, threaded: Path, out: Path) -> dict:
 
         direct_pip = (
             pip_probe(spec, target, python_version, out)
-            if candidate
+            if candidate and spec is not None
             else None
         )
 
@@ -453,13 +488,31 @@ def validate_interpreters(regular: dict, threaded: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spec", required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
+        "--spec",
+        help="one pinned requirement, e.g. 'name==version'",
+    )
+    inputs.add_argument(
+        "--requirements",
+        type=Path,
+        help=(
+            "a repository dependency file (requirements.txt or "
+            "pyproject.toml) fetched at the project's recorded commit"
+        ),
+    )
     parser.add_argument("--regular", type=Path, required=True)
     parser.add_argument("--threaded", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
-    data = collect(args.spec, args.regular, args.threaded, args.out)
+    data = collect(
+        args.spec,
+        args.regular,
+        args.threaded,
+        args.out,
+        requirements=args.requirements,
+    )
 
     if any(
         result[variant]["status"] == "error"
